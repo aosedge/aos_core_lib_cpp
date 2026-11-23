@@ -14,7 +14,7 @@
 /**
  * Returns OpenSSL error.
  */
-#define OPENSSL_ERROR()                                                                                                \
+#define OPENSSL_ERROR() /* NOSONAR cpp:M23_042 - substitutes the call site file and line */                            \
     []() {                                                                                                             \
         unsigned long errCode = ERR_get_error();                                                                       \
         ERR_clear_error();                                                                                             \
