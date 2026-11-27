@@ -7,35 +7,99 @@
 #ifndef AOS_CORE_COMMON_TESTS_STUBS_TESTALLOCATOR_HPP_
 #define AOS_CORE_COMMON_TESTS_STUBS_TESTALLOCATOR_HPP_
 
+#include <chrono>
+#include <condition_variable>
 #include <limits>
+#include <mutex>
 
 #include <core/common/tools/heapallocator.hpp>
 
 namespace aos::tests {
 
 /**
- * Heap allocator that can be configured to fail after a given number of allocations.
+ * Thread-safe heap allocator that can be configured to fail allocations.
+ *
+ * By default all allocations succeed. Arming the allocator with Fail(), FailAt() or FailAll() makes the matching
+ * allocations return nullptr and resets the failed allocations counter. Reset() disarms the allocator but keeps the
+ * counter, so it can be checked afterwards.
  */
 class TestAllocator : public AllocatorItf {
 public:
     /**
-     * Resets the allocator so allocations succeed again.
+     * Size value that matches allocation of any size.
      */
-    void Reset()
+    static constexpr size_t cAnySize = 0;
+
+    /**
+     * Count value that makes all matching allocations fail.
+     */
+    static constexpr size_t cUnlimited = std::numeric_limits<size_t>::max();
+
+    /**
+     * Makes allocations of the given size fail.
+     *
+     * @param size size of allocations to fail, cAnySize matches any size.
+     * @param skip number of matching allocations to succeed before the first failure.
+     * @param count number of matching allocations to fail, cUnlimited fails all of them.
+     */
+    void Fail(size_t size, size_t skip = 0, size_t count = 1)
     {
-        mCount     = 0;
-        mFailAfter = std::numeric_limits<size_t>::max();
+        std::lock_guard lock {mMutex};
+
+        mFailSize  = size;
+        mSkip      = skip;
+        mFailCount = count;
+        mNumFailed = 0;
     }
 
     /**
-     * Makes Allocate return nullptr starting from the N-th call (0-based).
+     * Makes the allocation with the given index (0-based, counted from this call) fail.
      *
-     * @param allocations number of successful allocations before failure.
+     * @param index index of allocation to fail.
+     * @param count number of consecutive allocations to fail, cUnlimited fails all subsequent allocations.
      */
-    void FailAfter(size_t allocations)
+    void FailAt(size_t index, size_t count = 1) { Fail(cAnySize, index, count); }
+
+    /**
+     * Makes all allocations fail until Reset() is called.
+     */
+    void FailAll() { Fail(cAnySize, 0, cUnlimited); }
+
+    /**
+     * Disarms the allocator so allocations succeed again. The failed allocations counter is kept.
+     */
+    void Reset()
     {
-        mCount     = 0;
-        mFailAfter = allocations;
+        std::lock_guard lock {mMutex};
+
+        mFailCount = 0;
+    }
+
+    /**
+     * Returns number of failed allocations since the allocator was armed.
+     *
+     * @return size_t.
+     */
+    size_t NumFailed() const
+    {
+        std::lock_guard lock {mMutex};
+
+        return mNumFailed;
+    }
+
+    /**
+     * Waits until at least the given number of allocations failed since the allocator was armed.
+     *
+     * @param count number of failed allocations to wait for.
+     * @param timeout wait timeout.
+     * @return bool true if the allocations failed before timeout.
+     */
+    template <typename Rep, typename Period>
+    bool WaitNumFailed(size_t count, const std::chrono::duration<Rep, Period>& timeout)
+    {
+        std::unique_lock lock {mMutex};
+
+        return mCondVar.wait_for(lock, timeout, [&]() { return mNumFailed >= count; });
     }
 
     /**
@@ -46,8 +110,23 @@ public:
      */
     void* Allocate(size_t size) override
     {
-        if (mCount++ >= mFailAfter) {
-            return nullptr;
+        {
+            std::lock_guard lock {mMutex};
+
+            if (mFailCount != 0 && (mFailSize == cAnySize || mFailSize == size)) {
+                if (mSkip != 0) {
+                    mSkip--;
+                } else {
+                    if (mFailCount != cUnlimited) {
+                        mFailCount--;
+                    }
+
+                    mNumFailed++;
+                    mCondVar.notify_all();
+
+                    return nullptr;
+                }
+            }
         }
 
         return mHeap.Allocate(size);
@@ -61,9 +140,13 @@ public:
     void Free(void* data) override { mHeap.Free(data); }
 
 private:
-    HeapAllocator mHeap;
-    size_t        mCount     = 0;
-    size_t        mFailAfter = std::numeric_limits<size_t>::max();
+    mutable std::mutex      mMutex;
+    std::condition_variable mCondVar;
+    HeapAllocator           mHeap;
+    size_t                  mFailSize {};
+    size_t                  mSkip {};
+    size_t                  mFailCount {};
+    size_t                  mNumFailed {};
 };
 
 } // namespace aos::tests

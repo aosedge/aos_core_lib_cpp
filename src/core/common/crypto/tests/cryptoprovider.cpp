@@ -1121,7 +1121,7 @@ TEST_P(CryptoProviderTest, AES_CreateFailsWithoutMemory)
 
         const auto ivSize = String(mode) == "GCM" ? AESCipherItf::cGCMIVSize : AESCipherItf::cBlockSize;
 
-        mAllocator.FailAfter(0);
+        mAllocator.FailAll();
 
         EXPECT_TRUE(mCryptoProvider->CreateAESEncoder(mode, AsArray(cGCMKey), Array<uint8_t>(iv, ivSize))
                         .mError.Is(ErrorEnum::eNoMemory));
@@ -2000,7 +2000,7 @@ TEST_P(CryptoProviderTest, PEMToX509PrivKeyErrors)
 
     ReadTestFile(TEST_CERTIFICATES_DIR "/client.key", keyPEM);
 
-    mAllocator.FailAfter(0);
+    mAllocator.FailAll();
 
     EXPECT_TRUE(mCryptoProvider->PEMToX509PrivKey(keyPEM).mError.Is(ErrorEnum::eNoMemory));
 
@@ -2054,7 +2054,7 @@ TEST_P(CryptoProviderTest, CreateHashErrors)
 {
     EXPECT_FALSE(mHashProvider->CreateHash(HashEnum::eNone).mError.IsNone());
 
-    mAllocator.FailAfter(0);
+    mAllocator.FailAll();
 
     EXPECT_TRUE(mHashProvider->CreateHash(HashEnum::eSHA256).mError.Is(ErrorEnum::eNoMemory));
 

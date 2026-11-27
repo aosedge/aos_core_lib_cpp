@@ -20,6 +20,7 @@
 
 #include <core/common/crypto/certloader.hpp>
 #include <core/common/crypto/cryptohelper.hpp>
+#include <core/common/tests/stubs/testallocator.hpp>
 #if defined(WITH_MBEDTLS)
 #include <core/common/crypto/mbedtls/cryptoprovider.hpp>
 #else
@@ -27,7 +28,6 @@
 #endif
 #include <core/common/tests/crypto/providers/cryptofactory.hpp>
 #include <core/common/tests/crypto/softhsmenv.hpp>
-#include <core/common/tests/stubs/testallocator.hpp>
 #include <core/common/tests/utils/log.hpp>
 #include <core/common/tests/utils/utils.hpp>
 #include <core/common/tools/fs.hpp>
@@ -814,7 +814,7 @@ TEST_F(CryptoHelperDecryptFaultTest, DecryptFailsWhenInputCantBeRead)
 
 TEST_F(CryptoHelperDecryptFaultTest, DecryptFailsWithoutMemory)
 {
-    mTestAllocator.FailAfter(0);
+    mTestAllocator.FailAll();
 
     EXPECT_TRUE(Decrypt().Is(ErrorEnum::eNoMemory));
     EXPECT_FALSE(std::filesystem::exists(mDecryptedPath));
@@ -1068,7 +1068,7 @@ TEST_F(CryptoHelperTest, ValidateSignsFailsWithoutMemory)
     ASSERT_TRUE(certs.PushBack(offline1).IsNone());
     ASSERT_TRUE(chains.PushBack(CreateCertChain("offline1", {"offline1"})).IsNone());
 
-    testAllocator.FailAfter(0);
+    testAllocator.FailAll();
 
     EXPECT_TRUE(helper.ValidateSigns(cDecryptedFile, signs, chains, certs).Is(ErrorEnum::eNoMemory));
 }
@@ -1086,7 +1086,7 @@ TEST_F(CryptoHelperTest, DecryptMetadataFailsWithoutMemory)
 
     mCertProvider.AddCert("offline", "offline1");
 
-    testAllocator.FailAfter(0);
+    testAllocator.FailAll();
 
     EXPECT_TRUE(helper.DecryptMetadata(input, output).Is(ErrorEnum::eNoMemory));
 }
@@ -1141,7 +1141,7 @@ TEST_F(CryptoHelperTest, InitFailsWithoutMemory)
 
     provider.AddRootCert("rootCA");
 
-    alloc.FailAfter(0);
+    alloc.FailAll();
 
     ASSERT_TRUE(helper.Init(alloc, provider, *mCryptoProvider, mCertLoader, cDefaultServiceDiscoveryURL)
                     .Is(ErrorEnum::eNoMemory));
@@ -1574,7 +1574,7 @@ TEST_F(CryptoHelperInjectTest, DecryptMetadataFailsOnAnyAllocationFailure)
     for (size_t allocation = 0;; allocation++) {
         SCOPED_TRACE(allocation);
 
-        mTestAllocator.FailAfter(allocation);
+        mTestAllocator.FailAt(allocation, TestAllocator::cUnlimited);
 
         const auto err = DecryptMetadata();
         if (err.IsNone()) {
@@ -1597,7 +1597,7 @@ TEST_F(CryptoHelperInjectTest, GetServiceDiscoveryURLsOnAnyAllocationFailure)
 
         StaticArray<StaticString<cURLLen>, cMaxNumURLs> urls;
 
-        mTestAllocator.FailAfter(allocation);
+        mTestAllocator.FailAt(allocation, TestAllocator::cUnlimited);
 
         const auto err = mHelper.GetServiceDiscoveryURLs(urls);
         if (err.IsNone() && urls == ConvertToArray({StaticString<cURLLen>("https://Test1:9000")})) {
@@ -1786,7 +1786,7 @@ TEST_F(CryptoHelperInjectTest, ValidateSignsFailsOnAnyAllocationFailure)
     for (size_t allocation = 0;; allocation++) {
         SCOPED_TRACE(allocation);
 
-        mTestAllocator.FailAfter(allocation);
+        mTestAllocator.FailAt(allocation, TestAllocator::cUnlimited);
 
         const auto err = ValidateSigns(signs, certs, chains);
         if (err.IsNone()) {

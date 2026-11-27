@@ -22,6 +22,7 @@
 #include <core/cm/launcher/launcher.hpp>
 #include <core/cm/tests/mocks/nodeinfoprovidermock.hpp>
 #include <core/common/tests/mocks/identprovidermock.hpp>
+#include <core/common/tests/stubs/testallocator.hpp>
 #include <core/common/tests/utils/log.hpp>
 #include <core/common/tests/utils/utils.hpp>
 #include <core/common/tools/heapallocator.hpp>
@@ -3096,44 +3097,7 @@ private:
     size_t                  mSaveEnvVarsCount {};
 };
 
-class FailingAllocator : public AllocatorItf {
-public:
-    static constexpr size_t cAnySize = 0;
-
-    void Fail(size_t size, size_t skip = 0, size_t count = 1)
-    {
-        std::lock_guard lock {mMutex};
-
-        mFailSize  = size;
-        mSkip      = skip;
-        mFailCount = count;
-    }
-
-    void* Allocate(size_t size) override
-    {
-        std::lock_guard lock {mMutex};
-
-        if (mFailCount != 0 && (mFailSize == cAnySize || mFailSize == size)) {
-            if (mSkip != 0) {
-                mSkip--;
-            } else {
-                mFailCount--;
-
-                return nullptr;
-            }
-        }
-
-        return std::malloc(size);
-    }
-
-    void Free(void* data) override { std::free(data); }
-
-private:
-    std::mutex mMutex;
-    size_t     mFailSize {};
-    size_t     mSkip {};
-    size_t     mFailCount {};
-};
+using aos::tests::TestAllocator;
 
 class FaultyImageStoreStub : public imagemanager::ImageStoreStub {
 public:
@@ -3365,7 +3329,7 @@ protected:
 
     void TearDown() override { EXPECT_TRUE(mInstanceManager->Stop().IsNone()); }
 
-    FailingAllocator                 mAllocator;
+    TestAllocator                    mAllocator;
     imagemanager::ImageStoreStub     mImageStore;
     FaultyStorageStateStub           mStorageState;
     FaultyStorageStub                mStorage;
@@ -3758,7 +3722,7 @@ protected:
         mImageStore.AddItem(itemID.c_str(), imageID.c_str(), config, CreateImageConfig());
     }
 
-    FailingAllocator             mAllocator;
+    TestAllocator                mAllocator;
     imagemanager::ImageStoreStub mImageStore;
     FaultyStorageStub            mStorage;
     FaultyStorageStateStub       mStorageStateStub;
@@ -4041,7 +4005,7 @@ protected:
         mNodeConfigProvider.SetNodeConfig(cNodeIDLocalSM, cNodeTypeVM, nodeConfig);
     }
 
-    FailingAllocator                     mAllocator;
+    TestAllocator                        mAllocator;
     resourcemanager::ResourceManagerStub mNodeConfigProvider;
     StrictMock<InstanceRunnerMock>       mRunner;
     UnitNodeInfo                         mNodeInfo;
@@ -4167,7 +4131,7 @@ protected:
         return MakeShared<ComponentInstance>(&mAllocator, mAllocator, info, mStorage, mImageInfoProvider);
     }
 
-    FailingAllocator                                 mAllocator;
+    TestAllocator                                    mAllocator;
     NiceMock<nodeinfoprovider::NodeInfoProviderMock> mNodeInfoProvider;
     resourcemanager::ResourceManagerStub             mNodeConfigProvider;
     StrictMock<InstanceRunnerMock>                   mRunner;
@@ -4374,7 +4338,7 @@ protected:
             ValidateUID, mStorage, mSender);
     }
 
-    FailingAllocator                                 mAllocator;
+    TestAllocator                                    mAllocator;
     NiceMock<nodeinfoprovider::NodeInfoProviderMock> mNodeInfoProvider;
     NiceMock<InstanceRunnerMock>                     mInstanceRunner;
     imagemanager::ImageStoreStub                     mImageStore;
@@ -4799,7 +4763,7 @@ protected:
         mProvider.Init(mAllocator, mImageStore, mImageStore);
     }
 
-    FailingAllocator     mAllocator;
+    TestAllocator        mAllocator;
     FaultyImageStoreStub mImageStore;
     ImageInfoProvider    mProvider;
 };
@@ -5280,8 +5244,8 @@ TEST_F(CMLauncherInstanceManagerTest, RunRequestsLoaderErrors)
 
     imageInfoProvider.Init(mAllocator, mImageStore, mImageStore);
 
-    FailingAllocator loaderAllocator;
-    auto             loader = std::make_unique<RunRequestsLoader>();
+    TestAllocator loaderAllocator;
+    auto          loader = std::make_unique<RunRequestsLoader>();
 
     loader->Init(loaderAllocator, mStorage, *mInstanceManager, imageInfoProvider);
 
@@ -5314,7 +5278,7 @@ TEST_F(CMLauncherInstanceManagerTest, RunRequestsLoaderErrors)
     ASSERT_TRUE(loader->Save(*requests).IsNone());
 
     for (size_t skip = 0; skip < 3; skip++) {
-        loaderAllocator.Fail(FailingAllocator::cAnySize, skip);
+        loaderAllocator.Fail(TestAllocator::cAnySize, skip);
 
         loader->CreateInstances(*nodes, *instances);
         EXPECT_TRUE(instances->IsEmpty());
@@ -5560,8 +5524,8 @@ protected:
         return it != mInstanceManager->GetActiveInstances().end() ? *it : SharedPtr<Instance>();
     }
 
-    FailingAllocator                                 mAllocator;
-    FailingAllocator                                 mBalancerAllocator;
+    TestAllocator                                    mAllocator;
+    TestAllocator                                    mBalancerAllocator;
     FaultyImageStoreStub                             mImageStore;
     FaultyStorageStub                                mStorage;
     FaultyStorageStateStub                           mStorageState;
@@ -5634,7 +5598,7 @@ TEST_F(CMLauncherBalancerTest, AllocationErrors)
 
     // Allocation errors of node balancing: image index, node list and node runtimes.
     for (size_t skip = 1; skip < 4; skip++) {
-        mBalancerAllocator.Fail(FailingAllocator::cAnySize, skip);
+        mBalancerAllocator.Fail(TestAllocator::cAnySize, skip);
 
         EXPECT_TRUE(RunInstances(false).Is(ErrorEnum::eFailed));
 
