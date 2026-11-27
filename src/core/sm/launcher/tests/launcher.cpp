@@ -23,6 +23,7 @@
 #include <core/common/tests/mocks/iteminfoprovidermock.hpp>
 #include <core/common/tests/mocks/itemstatusprovidermock.hpp>
 #include <core/common/tests/mocks/ocispecmock.hpp>
+#include <core/common/tests/stubs/testallocator.hpp>
 #include <core/common/tests/utils/log.hpp>
 #include <core/common/tests/utils/utils.hpp>
 #include <core/common/tools/heapallocator.hpp>
@@ -35,7 +36,6 @@
 
 #include "mocks/imagemanagermock.hpp"
 #include "mocks/runtimemock.hpp"
-#include "stubs/failingallocator.hpp"
 #include "stubs/senderstub.hpp"
 #include "stubs/storagestub.hpp"
 
@@ -71,6 +71,9 @@ std::ostream& operator<<(std::ostream& os, const InstanceStatus& status)
 
 namespace aos::sm::launcher {
 namespace {
+
+using aos::tests::TestAllocator;
+
 /***********************************************************************************************************************
  * Static
  **********************************************************************************************************************/
@@ -308,7 +311,7 @@ protected:
 
     // mAllocator must be declared (and therefore destroyed) after any member that allocates from it, since
     // members are destroyed in reverse declaration order.
-    FailingAllocator mAllocator;
+    TestAllocator mAllocator;
 
     Launcher mLauncher;
 
@@ -2324,7 +2327,7 @@ TEST_F(LauncherTest, StartFailsOnStoredInstancesAllocationError)
     auto err = InitLauncher();
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
-    mAllocator.Fail(FailingAllocator::cAnySize);
+    mAllocator.Fail(TestAllocator::cAnySize);
 
     err = mLauncher.Start();
     EXPECT_TRUE(err.Is(ErrorEnum::eNoMemory)) << tests::utils::ErrorToStr(err);
@@ -2340,7 +2343,7 @@ TEST_F(LauncherTest, StartFailsOnRuntimeInstancesAllocationError)
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     // The first allocation is the stored instances, the second one is the instances of the first runtime.
-    mAllocator.Fail(FailingAllocator::cAnySize, 1);
+    mAllocator.Fail(TestAllocator::cAnySize, 1);
 
     EXPECT_CALL(mRuntime0, InitInstances).Times(0);
 
@@ -2445,7 +2448,7 @@ TEST_F(LauncherTest, UpdateInstancesFailsOnAllocationError)
 
     // The first allocation is the stop list, the second one is the start list.
     for (size_t skip = 0; skip < 2; ++skip) {
-        mAllocator.Fail(FailingAllocator::cAnySize, skip);
+        mAllocator.Fail(TestAllocator::cAnySize, skip);
 
         auto err = mLauncher.UpdateInstances({}, cStartInstances);
         EXPECT_TRUE(err.Is(ErrorEnum::eNoMemory)) << tests::utils::ErrorToStr(err);
@@ -2480,7 +2483,7 @@ TEST_F(LauncherTest, UpdateInstancesSkipsLaunchOnBufferAllocationError)
     // The allocations after the stop and start lists are: remove items, install items, repaired items and processed
     // instances.
     for (size_t skip = 2; skip < 6; ++skip) {
-        mAllocator.Fail(FailingAllocator::cAnySize, skip);
+        mAllocator.Fail(TestAllocator::cAnySize, skip);
 
         auto err = RunUpdate({}, cStartInfos);
         ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
@@ -3673,7 +3676,7 @@ TEST_F(LauncherTest, StartFailsOnUpdateInstancesAllocationError)
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     // The allocations before the launch are the stored instances and the instances of both runtimes.
-    mAllocator.Fail(FailingAllocator::cAnySize, 3);
+    mAllocator.Fail(TestAllocator::cAnySize, 3);
 
     err = mLauncher.Start();
     EXPECT_TRUE(err.Is(ErrorEnum::eNoMemory)) << tests::utils::ErrorToStr(err);

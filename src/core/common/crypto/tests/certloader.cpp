@@ -481,7 +481,7 @@ TEST_F(CertloaderTest, LoadFailsOnAnyAllocationFailure)
         for (size_t allocation = 0;; allocation++) {
             SCOPED_TRACE("loader " + std::to_string(i) + " allocation " + std::to_string(allocation));
 
-            allocator.FailAfter(allocation);
+            allocator.FailAt(allocation, tests::TestAllocator::cUnlimited);
 
             const auto err = loaders[i]();
 

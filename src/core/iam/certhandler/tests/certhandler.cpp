@@ -385,7 +385,7 @@ TEST_F(CerthandlerTest, PKCS11InitByTokenLabelFailsNoMemory)
     RegisterPKCS11Module("iam");
     ASSERT_TRUE(mCertHandler->SetOwner("iam", cPIN).IsNone());
 
-    alloc.FailAfter(0);
+    alloc.FailAll();
     config.mSlotID.Reset();
     config.mTokenLabel = "aos";
 
@@ -437,12 +437,12 @@ TEST_F(CerthandlerTest, PKCS11ClearFailsWithoutMemory)
         module.Init(alloc, "oom-clear", GetPKCS11ModuleConfig(), mSOFTHSMEnv.GetManager(), *mCryptoProvider).IsNone());
     ASSERT_TRUE(module.SetOwner(cPIN).IsNone());
 
-    alloc.FailAfter(0);
+    alloc.FailAll();
 
     ASSERT_TRUE(module.Clear().Is(ErrorEnum::eNoMemory));
 
     for (size_t n = 1; n <= 4; ++n) {
-        alloc.FailAfter(n);
+        alloc.FailAt(n, TestAllocator::cUnlimited);
 
         if (module.Clear().Is(ErrorEnum::eNoMemory)) {
             hitClearOOM = true;
@@ -507,7 +507,7 @@ TEST_F(CerthandlerTest, PKCS11AddCertFailsCreateURLOOM)
     ASSERT_TRUE(mCryptoProvider->PEMToX509Certs(caCertPem, certs).IsNone());
 
     for (size_t n = 0; n <= 8; ++n) {
-        alloc.FailAfter(n);
+        alloc.FailAt(n, TestAllocator::cUnlimited);
 
         CertInfo info;
         if (module.AddCert(certs[0], "", info).Is(ErrorEnum::eNoMemory)) {
@@ -569,7 +569,7 @@ TEST_F(CerthandlerTest, PKCS11ValidateRootFailsWithoutMemory)
     ASSERT_TRUE(module.AddCert(certs[0], "", info).IsNone());
 
     for (size_t n = 0; n <= 8; ++n) {
-        alloc.FailAfter(n);
+        alloc.FailAt(n, TestAllocator::cUnlimited);
 
         StaticArray<CertInfo, cCertsPerModule> validCerts;
         if (module.ValidateRootCertificates(validCerts).Is(ErrorEnum::eNoMemory)) {
@@ -1473,7 +1473,7 @@ TEST_F(CerthandlerTest, PKCS11ValidateKeysCertificatesFailsWithoutMemory)
         StaticArray<StaticString<cURLLen>, cCertsPerModule> invalidCerts, invalidKeys;
         StaticArray<CertInfo, cCertsPerModule>              validCerts;
 
-        alloc.FailAfter(n);
+        alloc.FailAt(n, TestAllocator::cUnlimited);
 
         auto err = module.ValidateKeysCertificates(invalidCerts, invalidKeys, validCerts);
 
