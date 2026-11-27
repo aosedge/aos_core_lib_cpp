@@ -449,7 +449,7 @@ TEST_F(CMNodeInfoProviderTest, NotifySubscribersOnceSMInfoReceived)
 
 TEST_F(CMNodeInfoProviderErrorsTest, StartErrors)
 {
-    mAllocator.FailAfter(0);
+    mAllocator.FailAll();
 
     auto err = mNodeInfoProvider.Start();
     EXPECT_TRUE(err.Is(ErrorEnum::eNoMemory)) << tests::utils::ErrorToStr(err);
@@ -462,7 +462,7 @@ TEST_F(CMNodeInfoProviderErrorsTest, StartErrors)
     EXPECT_TRUE(err.Is(ErrorEnum::eFailed)) << tests::utils::ErrorToStr(err);
 
     ExpectNodeIDs(1);
-    mAllocator.FailAfter(1);
+    mAllocator.FailAt(1, tests::TestAllocator::cUnlimited);
 
     err = mNodeInfoProvider.Start();
     EXPECT_TRUE(err.Is(ErrorEnum::eNoMemory)) << tests::utils::ErrorToStr(err);
@@ -576,7 +576,7 @@ TEST_F(CMNodeInfoProviderErrorsTest, NotifyNoMemory)
 
     auto nodeInfo = std::make_unique<UnitNodeInfo>();
 
-    mAllocator.FailAfter(0);
+    mAllocator.FailAll();
 
     mNodeInfoProvider.OnSMDisconnected("node1", ErrorEnum::eNone);
 

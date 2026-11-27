@@ -231,7 +231,7 @@ TEST_F(NodeManagerTest, InitErrors)
     NodeManager   manager;
     TestAllocator allocator;
 
-    allocator.FailAfter(0);
+    allocator.FailAll();
 
     EXPECT_TRUE(manager.Init(allocator, mStorage).Is(ErrorEnum::eNoMemory));
 
@@ -245,7 +245,7 @@ TEST_F(NodeManagerTest, InitErrors)
 
     EXPECT_CALL(mStorage, GetAllNodeIDs(_)).WillOnce(returnNodeIDs);
 
-    allocator.FailAfter(1);
+    allocator.FailAt(1, TestAllocator::cUnlimited);
 
     EXPECT_TRUE(manager.Init(allocator, mStorage).Is(ErrorEnum::eNoMemory));
 
@@ -320,7 +320,7 @@ TEST_F(NodeManagerTest, NoMemoryErrors)
     EXPECT_CALL(mStorage, GetAllNodeIDs(_)).WillOnce(Return(ErrorEnum::eNone));
     ASSERT_TRUE(manager.Init(allocator, mStorage).IsNone());
 
-    allocator.FailAfter(0);
+    allocator.FailAll();
 
     EXPECT_TRUE(manager.SetNodeInfo(CreateNodeInfo("node0")).Is(ErrorEnum::eNoMemory));
 
@@ -329,7 +329,7 @@ TEST_F(NodeManagerTest, NoMemoryErrors)
     EXPECT_CALL(mStorage, SetNodeInfo(_)).WillOnce(Return(ErrorEnum::eNone));
     ASSERT_TRUE(manager.SetNodeInfo(CreateNodeInfo("node0")).IsNone());
 
-    allocator.FailAfter(0);
+    allocator.FailAll();
 
     EXPECT_TRUE(manager.SetNodeState("node0", NodeStateEnum::ePaused).Is(ErrorEnum::eNoMemory));
     EXPECT_TRUE(manager.SetNodeConnected("node0", false).Is(ErrorEnum::eNoMemory));
