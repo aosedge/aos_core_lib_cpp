@@ -295,11 +295,13 @@ TEST(CommonTest, StructsCompare)
 {
     InstanceFilter filter;
     filter.mItemID.SetValue("item");
+    filter.mVersion.SetValue("1.0.0");
     filter.mSubjectID.SetValue("subject");
     filter.mInstance.SetValue(1);
 
     CheckCompare<InstanceFilter>(filter,
-        {[](InstanceFilter& f) { f.mItemID.SetValue("other"); }, [](InstanceFilter& f) { f.mSubjectID.Reset(); },
+        {[](InstanceFilter& f) { f.mItemID.SetValue("other"); },
+            [](InstanceFilter& f) { f.mVersion.SetValue("2.0.0"); }, [](InstanceFilter& f) { f.mSubjectID.Reset(); },
             [](InstanceFilter& f) { f.mInstance.SetValue(2); }});
 
     InstanceIdent ident;
@@ -401,6 +403,43 @@ TEST(CommonTest, StructsCompare)
             [](NodeConfig& c) { c.mVersion = "other"; }, [](NodeConfig& c) { c.mAlertRules.EmplaceValue(); },
             [](NodeConfig& c) { c.mResourceRatios.EmplaceValue(); }, [](NodeConfig& c) { c.mLabels.Clear(); },
             [](NodeConfig& c) { c.mPriority = 2; }});
+}
+
+TEST(CommonTest, InstanceFilterMatch)
+{
+    InstanceIdent ident;
+    ident.mItemID    = "item";
+    ident.mSubjectID = "subject";
+    ident.mInstance  = 1;
+    ident.mVersion   = "1.0.0";
+
+    InstanceFilter filter;
+
+    EXPECT_TRUE(filter.Match(ident));
+
+    filter.mItemID.SetValue("item");
+
+    // Unset version matches any version.
+    EXPECT_TRUE(filter.Match(ident));
+
+    filter.mVersion.SetValue("1.0.0");
+
+    EXPECT_TRUE(filter.Match(ident));
+
+    filter.mVersion.SetValue("2.0.0");
+
+    EXPECT_FALSE(filter.Match(ident));
+
+    // Version matches, but another field doesn't.
+    filter.mVersion.SetValue("1.0.0");
+    filter.mSubjectID.SetValue("other");
+
+    EXPECT_FALSE(filter.Match(ident));
+
+    // Unset version, but another field doesn't match.
+    filter.mVersion.Reset();
+
+    EXPECT_FALSE(filter.Match(ident));
 }
 
 TEST(CommonTest, UnitInstancesStatusesCompare)

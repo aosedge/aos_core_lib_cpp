@@ -625,9 +625,10 @@ struct InstanceIdent {
  * Instance filter.
  */
 struct InstanceFilter {
-    Optional<StaticString<cIDLen>> mItemID;
-    Optional<StaticString<cIDLen>> mSubjectID;
-    Optional<uint64_t>             mInstance;
+    Optional<StaticString<cIDLen>>      mItemID;
+    Optional<StaticString<cVersionLen>> mVersion;
+    Optional<StaticString<cIDLen>>      mSubjectID;
+    Optional<uint64_t>                  mInstance;
 
     /**
      * Returns true if instance ident matches filter.
@@ -638,6 +639,7 @@ struct InstanceFilter {
     bool Match(const InstanceIdent& instanceIdent) const
     {
         return (!mItemID.HasValue() || *mItemID == instanceIdent.mItemID)
+            && (!mVersion.HasValue() || *mVersion == instanceIdent.mVersion)
             && (!mSubjectID.HasValue() || *mSubjectID == instanceIdent.mSubjectID)
             && (!mInstance.HasValue() || *mInstance == instanceIdent.mInstance);
     }
@@ -650,7 +652,8 @@ struct InstanceFilter {
      */
     friend bool operator==(const InstanceFilter& lhs, const InstanceFilter& rhs)
     {
-        return lhs.mItemID == rhs.mItemID && lhs.mSubjectID == rhs.mSubjectID && lhs.mInstance == rhs.mInstance;
+        return lhs.mItemID == rhs.mItemID && lhs.mVersion == rhs.mVersion && lhs.mSubjectID == rhs.mSubjectID
+            && lhs.mInstance == rhs.mInstance;
     };
 
     /**
@@ -679,7 +682,7 @@ struct InstanceFilter {
 
         return log << "{" << (instanceFilter.mItemID.HasValue() ? *instanceFilter.mItemID : "*") << ":"
                    << (instanceFilter.mSubjectID.HasValue() ? *instanceFilter.mSubjectID : "*") << ":" << instanceStr
-                   << "}";
+                   << ":" << (instanceFilter.mVersion.HasValue() ? *instanceFilter.mVersion : "*") << "}";
     }
 };
 
