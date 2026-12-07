@@ -193,7 +193,7 @@ void Monitoring::OnInstancesStatusesChanged(const Array<InstanceStatus>& statuse
             it->mNodeID                      = status.mNodeID;
         }
 
-        it->mPreinstalled = status.mPreinstalled;
+        it->mPersistent = status.mPersistent;
 
         if (!it->mStates.IsEmpty() && it->mStates.Back().mState == status.mState) {
             continue;

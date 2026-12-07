@@ -91,11 +91,11 @@ public:
     Array<SharedPtr<Instance>>& GetCachedInstances();
 
     /**
-     * Returns the collection of preinstalled components.
+     * Returns the collection of persistent components.
      *
      * @return Array<InstanceStatus>&.
      */
-    Array<InstanceStatus>& GetPreinstalledComponents();
+    Array<InstanceStatus>& GetPersistentComponents();
 
     /**
      * Returns the collection of running instances.
@@ -129,12 +129,12 @@ public:
     SharedPtr<Instance> FindCachedInstance(const InstanceIdent& id);
 
     /**
-     * Finds a preinstalled component by its identifier.
+     * Finds a persistent component by its identifier.
      *
      * @param id instance identifier.
      * @return InstanceStatus*.
      */
-    InstanceStatus* FindPreinstalledComponent(const InstanceIdent& id);
+    InstanceStatus* FindPersistentComponent(const InstanceIdent& id);
 
     /**
      * Updates the status of a managed instance.
@@ -299,7 +299,7 @@ private:
     StaticArray<SharedPtr<Instance>, cMaxNumInstances> mScheduledInstances;
     StaticArray<SharedPtr<Instance>, cMaxNumInstances> mCachedInstances;
 
-    StaticArray<InstanceStatus, cMaxNumInstances> mPreinstalledComponents;
+    StaticArray<InstanceStatus, cMaxNumInstances> mPersistentComponents;
     StaticArray<InstanceStatus, cMaxNumInstances> mRunningInstances;
 
     SubjectArray mSubjects;

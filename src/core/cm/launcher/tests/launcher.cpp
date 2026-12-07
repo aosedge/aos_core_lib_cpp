@@ -225,7 +225,7 @@ InstanceInfo CreateInstanceInfo(const InstanceIdent& instance, StaticString<oci:
 
 InstanceStatus CreateInstanceStatus(const InstanceIdent& instance, const std::string& nodeID,
     const std::string& runtimeID, aos::InstanceState state = aos::InstanceStateEnum::eFailed,
-    const Error& error = ErrorEnum::eTimeout, const std::string& version = "", bool preinstalled = false,
+    const Error& error = ErrorEnum::eTimeout, const std::string& version = "", bool persistent = false,
     const std::string& manifestDigest = "")
 {
     InstanceStatus result;
@@ -235,7 +235,7 @@ InstanceStatus CreateInstanceStatus(const InstanceIdent& instance, const std::st
     result.mRuntimeID                   = runtimeID.c_str();
     result.mState                       = state;
     result.mError                       = error;
-    result.mPreinstalled                = preinstalled;
+    result.mPersistent                  = persistent;
 
     if (!version.empty()) {
         result.mVersion = version.c_str();
@@ -1925,7 +1925,7 @@ TEST_F(CMLauncherTest, TestSentInstanceInfo)
     ASSERT_TRUE(mLauncher.Stop().IsNone());
 }
 
-TEST_F(CMLauncherTest, PreinstalledComponents)
+TEST_F(CMLauncherTest, PersistentComponents)
 {
     // Initialize all stubs
     mStorageState.Init();
@@ -1953,11 +1953,11 @@ TEST_F(CMLauncherTest, PreinstalledComponents)
 
     mInstanceRunner.Init(mLauncher, true, aos::InstanceStateEnum::eActive);
 
-    // Set preinstalled component that will be included in status updates
-    auto preinstalledStatus
+    // Set persistent component that will be included in status updates
+    auto persistentStatus
         = CreateInstanceStatus(CreateInstanceIdent(cComponent1, cSubject1, 0, UpdateItemTypeEnum::eComponent),
             cNodeIDLocalSM, cRunnerRunc, aos::InstanceStateEnum::eActive, ErrorEnum::eNone, "1.0.0", true);
-    mInstanceRunner.SetPreinstalledComponents({preinstalledStatus});
+    mInstanceRunner.SetPersistentComponents({persistentStatus});
 
     // Init launcher
     ASSERT_TRUE(mLauncher
@@ -1982,7 +1982,7 @@ TEST_F(CMLauncherTest, PreinstalledComponents)
 
     ASSERT_TRUE(instanceStatusListener.WaitForNotifyCount(1, std::chrono::seconds(2)));
 
-    // Verify both preinstalled component and regular instance appear in instance statuses
+    // Verify both persistent component and regular instance appear in instance statuses
     auto statuses = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
     ASSERT_TRUE(mLauncher.GetInstancesStatuses(*statuses).IsNone());
 
@@ -1991,7 +1991,7 @@ TEST_F(CMLauncherTest, PreinstalledComponents)
         = CreateInstanceStatus(CreateInstanceIdent(cService1, cSubject1, 0), cNodeIDLocalSM, cRunnerRunc,
             aos::InstanceStateEnum::eActive, ErrorEnum::eNone, "", false, manifestDigest.CStr());
 
-    std::vector<InstanceStatus> expectedStatuses = {expectedRegularStatus, preinstalledStatus};
+    std::vector<InstanceStatus> expectedStatuses = {expectedRegularStatus, persistentStatus};
 
     EXPECT_EQ(*statuses, Array<InstanceStatus>(expectedStatuses.data(), expectedStatuses.size()));
 
@@ -3461,25 +3461,25 @@ TEST_F(CMLauncherInstanceManagerTest, UpdateStatus)
         componentIdent, cNodeIDLocalSM, cRunnerRootfs, aos::InstanceStateEnum::eActive, ErrorEnum::eNone, "", true);
 
     EXPECT_TRUE(mInstanceManager->UpdateStatus(component).IsNone());
-    EXPECT_EQ(mInstanceManager->FindPreinstalledComponent(componentIdent), nullptr);
+    EXPECT_EQ(mInstanceManager->FindPersistentComponent(componentIdent), nullptr);
 
     statuses->Clear();
     statuses->PushBack(component);
 
     EXPECT_TRUE(mInstanceManager->UpdateRunningInstances(cNodeIDLocalSM, *statuses).IsNone());
-    ASSERT_EQ(mInstanceManager->GetPreinstalledComponents().Size(), 1);
-    ASSERT_NE(mInstanceManager->FindPreinstalledComponent(componentIdent), nullptr);
+    ASSERT_EQ(mInstanceManager->GetPersistentComponents().Size(), 1);
+    ASSERT_NE(mInstanceManager->FindPersistentComponent(componentIdent), nullptr);
 
     component.mState = aos::InstanceStateEnum::eFailed;
 
     EXPECT_TRUE(mInstanceManager->UpdateStatus(component).IsNone());
-    EXPECT_EQ(mInstanceManager->FindPreinstalledComponent(componentIdent)->mState, aos::InstanceStateEnum::eFailed);
+    EXPECT_EQ(mInstanceManager->FindPersistentComponent(componentIdent)->mState, aos::InstanceStateEnum::eFailed);
 
     auto otherVersionIdent = componentIdent;
 
     otherVersionIdent.mVersion = "1.0.0";
 
-    EXPECT_EQ(mInstanceManager->FindPreinstalledComponent(otherVersionIdent), nullptr);
+    EXPECT_EQ(mInstanceManager->FindPersistentComponent(otherVersionIdent), nullptr);
 }
 
 TEST_F(CMLauncherInstanceManagerTest, CreateInstanceErrors)
@@ -5154,7 +5154,7 @@ TEST_F(CMLauncherInstanceManagerTest, ScheduledGeneratedInstanceIsReused)
     EXPECT_FALSE(failed);
 }
 
-TEST_F(CMLauncherInstanceManagerTest, PreinstalledComponentsAreReplaced)
+TEST_F(CMLauncherInstanceManagerTest, PersistentComponentsAreReplaced)
 {
     ASSERT_TRUE(mInstanceManager->Start().IsNone());
 
@@ -5167,12 +5167,12 @@ TEST_F(CMLauncherInstanceManagerTest, PreinstalledComponentsAreReplaced)
 
     ASSERT_TRUE(mInstanceManager->UpdateRunningInstances(cNodeIDLocalSM, *statuses).IsNone());
     ASSERT_TRUE(mInstanceManager->UpdateRunningInstances(cNodeIDRemoteSM1, *statuses).IsNone());
-    EXPECT_EQ(mInstanceManager->GetPreinstalledComponents().Size(), 1);
+    EXPECT_EQ(mInstanceManager->GetPersistentComponents().Size(), 1);
 
     statuses->Clear();
 
     ASSERT_TRUE(mInstanceManager->UpdateRunningInstances(cNodeIDLocalSM, *statuses).IsNone());
-    EXPECT_TRUE(mInstanceManager->GetPreinstalledComponents().IsEmpty());
+    EXPECT_TRUE(mInstanceManager->GetPersistentComponents().IsEmpty());
 }
 
 TEST_F(CMLauncherInstanceManagerTest, CacheIsClearedWhenLimitReached)

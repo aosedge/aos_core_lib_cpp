@@ -319,7 +319,7 @@ TEST_F(CMMonitoring, OnInstancesStatusesChanged)
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 }
 
-TEST_F(CMMonitoring, OnPreinstalledInstancesStatusesChanged)
+TEST_F(CMMonitoring, OnPersistentInstancesStatusesChanged)
 {
     const InstanceIdent ident0 {"itemID", "1.0.0", "subjectID", 0, UpdateItemTypeEnum::eComponent};
 
@@ -335,8 +335,8 @@ TEST_F(CMMonitoring, OnPreinstalledInstancesStatusesChanged)
     auto err = mMonitoring.Start();
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
-    auto ident0Status           = CreateInstanceStatus("node1", ident0, InstanceStateEnum::eActive);
-    ident0Status->mPreinstalled = true;
+    auto ident0Status         = CreateInstanceStatus("node1", ident0, InstanceStateEnum::eActive);
+    ident0Status->mPersistent = true;
 
     mMonitoring.OnInstancesStatusesChanged(Array<InstanceStatus> {ident0Status.get(), 1});
 
@@ -351,7 +351,7 @@ TEST_F(CMMonitoring, OnPreinstalledInstancesStatusesChanged)
 
     EXPECT_EQ(monitoring->mInstances[0].mStates.Size(), 1);
     EXPECT_EQ(monitoring->mInstances[0].mStates[0].mState.GetValue(), InstanceStateEnum::eActive);
-    EXPECT_TRUE(monitoring->mInstances[0].mPreinstalled);
+    EXPECT_TRUE(monitoring->mInstances[0].mPersistent);
 
     EXPECT_CALL(mCloudConnection, UnsubscribeListener).WillOnce(Return(ErrorEnum::eNone));
 

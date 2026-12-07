@@ -314,9 +314,9 @@ Error Launcher::OverrideEnvVars(const OverrideEnvVarsRequest& envVars)
 
 void Launcher::UpdateInstanceStatuses()
 {
-    const auto& activeInstances        = mInstanceManager.GetActiveInstances();
-    const auto& preinstalledComponents = mInstanceManager.GetPreinstalledComponents();
-    const auto  totalSize              = activeInstances.Size() + preinstalledComponents.Size();
+    const auto& activeInstances      = mInstanceManager.GetActiveInstances();
+    const auto& persistentComponents = mInstanceManager.GetPersistentComponents();
+    const auto  totalSize            = activeInstances.Size() + persistentComponents.Size();
 
     // Copy old statuses.
     auto oldInstanceStatuses = MakeUnique<StaticArray<InstanceStatus, cMaxNumInstances>>(mAllocator);
@@ -350,8 +350,8 @@ void Launcher::UpdateInstanceStatuses()
         }
     }
 
-    for (size_t i = 0; i < preinstalledComponents.Size(); ++i) {
-        const auto& newStatus = preinstalledComponents[i];
+    for (size_t i = 0; i < persistentComponents.Size(); ++i) {
+        const auto& newStatus = persistentComponents[i];
         const auto  index     = activeInstances.Size() + i;
 
         if (mInstanceStatuses[index] != newStatus) {
@@ -371,7 +371,7 @@ void Launcher::UpdateInstanceStatuses()
         }
 
         LOG_INF() << "Instance status changed" << Log::Field("instance", static_cast<const InstanceIdent&>(status))
-                  << Log::Field("preinstalled", status.mPreinstalled) << Log::Field("nodeID", status.mNodeID)
+                  << Log::Field("persistent", status.mPersistent) << Log::Field("nodeID", status.mNodeID)
                   << Log::Field("runtimeID", status.mRuntimeID) << Log::Field("manifestDigest", status.mManifestDigest)
                   << Log::Field("state", status.mState) << Log::Field(status.mError);
 
@@ -617,7 +617,7 @@ void Launcher::ProcessNotScheduledInstances()
 Error Launcher::OnInstanceStatusReceived(const InstanceStatus& status)
 {
     LOG_INF() << "Instance status received" << Log::Field("instance", static_cast<const InstanceIdent&>(status))
-              << Log::Field("preinstalled", status.mPreinstalled) << Log::Field("nodeID", status.mNodeID)
+              << Log::Field("persistent", status.mPersistent) << Log::Field("nodeID", status.mNodeID)
               << Log::Field("runtimeID", status.mRuntimeID) << Log::Field("manifestDigest", status.mManifestDigest)
               << Log::Field("state", status.mState) << Log::Field(status.mError);
 
@@ -642,7 +642,7 @@ Error Launcher::OnNodeInstancesStatusesReceived(const String& nodeID, const Arra
     for (const auto& status : statuses) {
         LOG_INF() << "Node instance status received"
                   << Log::Field("instance", static_cast<const InstanceIdent&>(status))
-                  << Log::Field("preinstalled", status.mPreinstalled) << Log::Field("runtimeID", status.mRuntimeID)
+                  << Log::Field("persistent", status.mPersistent) << Log::Field("runtimeID", status.mRuntimeID)
                   << Log::Field("manifestDigest", status.mManifestDigest) << Log::Field("state", status.mState)
                   << Log::Field(status.mError);
     }

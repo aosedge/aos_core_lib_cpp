@@ -65,7 +65,7 @@ public:
      * eDownloading) until its final state is notified. An item version being removed, whose eRemoving state is already
      * notified, is reported as eRemoving until its eRemoved state is set in the storage or the storage update fails.
      * Otherwise the stored state is reported. mError is set only for eFailed items and is taken from the storage.
-     * mPreinstalled is always false. ePending is never reported.
+     * mPersistent is always false. ePending is never reported.
      *
      * @note The statuses are appended to the output array, which is not cleared.
      *

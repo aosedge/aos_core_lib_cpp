@@ -119,7 +119,7 @@ private:
     Error SetUpdateItemsStatus();
     Error SetInstancesStatus();
     Error SetUnitSubjects();
-    Error SetItemsForPreinstalledInstances();
+    Error SetItemsForPersistentInstances();
     void  LogUnitStatus();
 
     iamclient::IdentProviderItf*                 mIdentProvider {};

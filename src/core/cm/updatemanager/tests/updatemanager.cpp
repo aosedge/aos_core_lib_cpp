@@ -123,7 +123,7 @@ void ChangeNodeInfo(UnitStatus& unitStatus, const String& nodeID, const String& 
 }
 
 void CreateUpdateItemStatus(UnitStatus& unitStatus, const String& itemID, const UpdateItemType& type,
-    const String& version, const ItemState& state = ItemStateEnum::eInstalled, bool preinstalled = false)
+    const String& version, const ItemState& state = ItemStateEnum::eInstalled, bool persistent = false)
 {
     if (!unitStatus.mUpdateItems.HasValue()) {
         unitStatus.mUpdateItems.EmplaceValue();
@@ -133,11 +133,11 @@ void CreateUpdateItemStatus(UnitStatus& unitStatus, const String& itemID, const 
 
     auto& itemStatus = unitStatus.mUpdateItems->Back();
 
-    itemStatus.mItemID       = itemID;
-    itemStatus.mType         = type;
-    itemStatus.mVersion      = version;
-    itemStatus.mState        = state;
-    itemStatus.mPreinstalled = preinstalled;
+    itemStatus.mItemID     = itemID;
+    itemStatus.mType       = type;
+    itemStatus.mVersion    = version;
+    itemStatus.mState      = state;
+    itemStatus.mPersistent = persistent;
 }
 
 void ChangeUpdateItemStatus(UnitStatus& unitStatus, const String& itemID, const String& version,
@@ -153,7 +153,7 @@ void ChangeUpdateItemStatus(UnitStatus& unitStatus, const String& itemID, const 
 
 void CreateInstancesStatuses(UnitStatus& unitStatus, const String& itemID, const UpdateItemType& type,
     const String& subjectID, const String& version, size_t numInstances,
-    const InstanceState& state = InstanceStateEnum::eActive, bool preinstalled = false)
+    const InstanceState& state = InstanceStateEnum::eActive, bool persistent = false)
 {
     if (!unitStatus.mInstances.HasValue()) {
         unitStatus.mInstances.EmplaceValue();
@@ -163,11 +163,11 @@ void CreateInstancesStatuses(UnitStatus& unitStatus, const String& itemID, const
 
     auto& instancesStatuses = unitStatus.mInstances->Back();
 
-    instancesStatuses.mItemID       = itemID;
-    instancesStatuses.mType         = type;
-    instancesStatuses.mSubjectID    = subjectID;
-    instancesStatuses.mVersion      = version;
-    instancesStatuses.mPreinstalled = preinstalled;
+    instancesStatuses.mItemID     = itemID;
+    instancesStatuses.mType       = type;
+    instancesStatuses.mSubjectID  = subjectID;
+    instancesStatuses.mVersion    = version;
+    instancesStatuses.mPersistent = persistent;
 
     for (size_t i = 0; i < numInstances; i++) {
         auto err = sInstanceStatusStorage.EmplaceBack();
@@ -181,7 +181,7 @@ void CreateInstancesStatuses(UnitStatus& unitStatus, const String& itemID, const
         instanceStatus.mNodeID         = "node1";
         instanceStatus.mRuntimeID      = "runtime1";
         instanceStatus.mState          = state;
-        instanceStatus.mPreinstalled   = instancesStatuses.mPreinstalled;
+        instanceStatus.mPersistent     = instancesStatuses.mPersistent;
 
         err = instancesStatuses.mInstances.PushBack(&instanceStatus);
         EXPECT_TRUE(err.IsNone());
@@ -214,7 +214,7 @@ void ChangeInstancesStatuses(UnitStatus& unitStatus, const String& itemID, const
         instanceStatus.mNodeID         = "node1";
         instanceStatus.mRuntimeID      = "runtime1";
         instanceStatus.mState          = state;
-        instanceStatus.mPreinstalled   = instancesStatuses.mPreinstalled;
+        instanceStatus.mPersistent     = instancesStatuses.mPersistent;
 
         err = instancesStatuses.mInstances.PushBack(&instanceStatus);
         EXPECT_TRUE(err.IsNone());
@@ -265,7 +265,7 @@ void CreateInstanceStatus(InstanceStatus& instanceStatus, const String& itemID, 
     instanceStatus.mManifestDigest = unitInstanceStatus.mManifestDigest;
     instanceStatus.mState          = unitInstanceStatus.mState;
     instanceStatus.mError          = unitInstanceStatus.mError;
-    instanceStatus.mPreinstalled   = unitInstanceStatus.mPreinstalled;
+    instanceStatus.mPersistent     = unitInstanceStatus.mPersistent;
 };
 
 StaticString<oci::cDigestLen> CreateIndexDigest(const String& itemID, const String& version)
@@ -342,7 +342,7 @@ void ConvertInstancesStatuses(
             status.mManifestDigest = instanceStatus->mManifestDigest;
             status.mState          = instanceStatus->mState;
             status.mError          = instanceStatus->mError;
-            status.mPreinstalled   = unitInstanceStatus.mPreinstalled;
+            status.mPersistent     = unitInstanceStatus.mPersistent;
 
             instancesStatuses.PushBack(status);
         }
@@ -769,7 +769,7 @@ TEST_F(UpdateManagerTest, SendDeltaUnitStatus)
     ClearUnitStatus(*expectedUnitStatus);
 }
 
-TEST_F(UpdateManagerTest, SendUnitStatusWithPreinstalledItems)
+TEST_F(UpdateManagerTest, SendUnitStatusWithPersistentItems)
 {
     auto expectedUnitStatus = std::make_unique<UnitStatus>();
 
@@ -2871,18 +2871,18 @@ public:
 
 InstanceStatus CreateInstanceStatus(const String& itemID, const String& subjectID, uint64_t instance,
     UpdateItemType type, const String& version, InstanceState state, const Error& error = ErrorEnum::eNone,
-    bool preinstalled = false)
+    bool persistent = false)
 {
     InstanceStatus status;
 
-    status.mItemID       = itemID;
-    status.mSubjectID    = subjectID;
-    status.mInstance     = instance;
-    status.mType         = type;
-    status.mVersion      = version;
-    status.mState        = state;
-    status.mError        = error;
-    status.mPreinstalled = preinstalled;
+    status.mItemID     = itemID;
+    status.mSubjectID  = subjectID;
+    status.mInstance   = instance;
+    status.mType       = type;
+    status.mVersion    = version;
+    status.mState      = state;
+    status.mError      = error;
+    status.mPersistent = persistent;
 
     return status;
 }
@@ -3847,7 +3847,7 @@ TEST_F(UpdateManagerErrorTest, ListenersWhenCloudDisconnected)
     EXPECT_TRUE(updateManager->Stop().IsNone());
 }
 
-TEST_F(UpdateManagerErrorTest, DeltaUnitStatusWithPreinstalledInstances)
+TEST_F(UpdateManagerErrorTest, DeltaUnitStatusWithPersistentInstances)
 {
     auto updateManager = CreateAndStartUpdateManager();
 
@@ -3877,7 +3877,7 @@ TEST_F(UpdateManagerErrorTest, DeltaUnitStatusWithPreinstalledInstances)
     statuses->EmplaceBack(CreateInstanceStatus("item1", "subject1", 0, UpdateItemTypeEnum::eService, "1.0.0",
         InstanceStateEnum::eActive, ErrorEnum::eNone, true));
 
-    // Delta with preinstalled instance only: preinstalled item is added
+    // Delta with persistent instance only: persistent item is added
 
     UnitStatusInstanceListener()->OnInstancesStatusesChanged(*statuses);
 
@@ -3896,7 +3896,7 @@ TEST_F(UpdateManagerErrorTest, DeltaUnitStatusWithPreinstalledInstances)
                 "item1", UpdateItemTypeEnum::eService, "1.0.0", true, ItemStateEnum::eInstalled, ErrorEnum::eNone}));
     }
 
-    // Delta with item status and preinstalled instance: item is marked as preinstalled
+    // Delta with item status and persistent instance: item is marked as persistent
 
     mItemStatusListener->OnItemStatusChanged(UpdateItemStatus {
         "item1", UpdateItemTypeEnum::eService, "1.0.0", false, ItemStateEnum::eInstalled, ErrorEnum::eNone});
@@ -3912,7 +3912,7 @@ TEST_F(UpdateManagerErrorTest, DeltaUnitStatusWithPreinstalledInstances)
         EXPECT_TRUE(unitStatus.mIsDeltaInfo);
         ASSERT_TRUE(unitStatus.mUpdateItems.HasValue());
         ASSERT_EQ(unitStatus.mUpdateItems->Size(), 1);
-        EXPECT_TRUE(unitStatus.mUpdateItems.GetValue()[0].mPreinstalled);
+        EXPECT_TRUE(unitStatus.mUpdateItems.GetValue()[0].mPersistent);
     }
 
     EXPECT_TRUE(updateManager->Stop().IsNone());

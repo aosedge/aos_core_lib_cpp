@@ -43,7 +43,7 @@ Instance::Instance(
     static_cast<InstanceIdent&>(mStatus) = info.mInstanceIdent; // NOSONAR cpp:S3230 - needs Clear() calls below, not
                                                                 // just an init-list
 
-    mStatus.mPreinstalled   = false;
+    mStatus.mPersistent     = false;
     mStatus.mNodeID         = info.mNodeID;
     mStatus.mRuntimeID      = info.mRuntimeID;
     mStatus.mManifestDigest = info.mManifestDigest;
@@ -260,7 +260,7 @@ Error Instance::SetActive(const String& nodeID, const String& runtimeID)
     mInfo.mRuntimeID  = runtimeID;
     mInfo.mState      = InstanceStateEnum::eActive;
 
-    mStatus.mPreinstalled   = false;
+    mStatus.mPersistent     = false;
     mStatus.mNodeID         = nodeID;
     mStatus.mRuntimeID      = runtimeID;
     mStatus.mManifestDigest = mInfo.mManifestDigest;

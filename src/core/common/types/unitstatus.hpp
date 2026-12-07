@@ -56,7 +56,7 @@ struct UpdateItemStatus {
     StaticString<cIDLen>      mItemID;
     UpdateItemType            mType;
     StaticString<cVersionLen> mVersion;
-    bool                      mPreinstalled {};
+    bool                      mPersistent {};
     ItemState                 mState;
     Error                     mError;
 
@@ -69,7 +69,7 @@ struct UpdateItemStatus {
     friend bool operator==(const UpdateItemStatus& lhs, const UpdateItemStatus& rhs)
     {
         return lhs.mItemID == rhs.mItemID && lhs.mType == rhs.mType && lhs.mVersion == rhs.mVersion
-            && lhs.mPreinstalled == rhs.mPreinstalled && lhs.mState == rhs.mState && lhs.mError == rhs.mError;
+            && lhs.mPersistent == rhs.mPersistent && lhs.mState == rhs.mState && lhs.mError == rhs.mError;
     };
 
     /**
@@ -120,7 +120,7 @@ struct UnitInstancesStatuses {
     UpdateItemType            mType;
     StaticString<cIDLen>      mSubjectID;
     StaticString<cVersionLen> mVersion;
-    bool                      mPreinstalled {};
+    bool                      mPersistent {};
     UnitInstanceStatusArray   mInstances;
 
     /**
@@ -131,18 +131,18 @@ struct UnitInstancesStatuses {
     /**
      * Creates instances statuses.
      *
-     * @param itemID    update item ID.
-     * @param subjectID subject ID.
-     * @param version   update item version.
-     * @param preinstalled  preinstalled flag.
+     * @param itemID     update item ID.
+     * @param subjectID  subject ID.
+     * @param version    update item version.
+     * @param persistent persistent flag.
      */
     UnitInstancesStatuses(const String& itemID, const UpdateItemType& type, const String& subjectID,
-        const String& version, bool preinstalled)
+        const String& version, bool persistent)
         : mItemID(itemID)
         , mType(type)
         , mSubjectID(subjectID)
         , mVersion(version)
-        , mPreinstalled(preinstalled)
+        , mPersistent(persistent)
     {
     }
 
@@ -165,7 +165,7 @@ struct UnitInstancesStatuses {
         }
 
         return lhs.mItemID == rhs.mItemID && lhs.mType == rhs.mType && lhs.mSubjectID == rhs.mSubjectID
-            && lhs.mVersion == rhs.mVersion && lhs.mPreinstalled == rhs.mPreinstalled;
+            && lhs.mVersion == rhs.mVersion && lhs.mPersistent == rhs.mPersistent;
     };
 
     /**

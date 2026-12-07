@@ -714,7 +714,7 @@ TEST_F(CommonImageManagerTest, GetItemsStatusesStoredStates)
 
     for (const auto& status : statuses) {
         EXPECT_EQ(status.mType, UpdateItemTypeEnum::eService);
-        EXPECT_FALSE(status.mPreinstalled);
+        EXPECT_FALSE(status.mPersistent);
     }
 
     const auto* status = FindStatus(statuses, "item1", "1.0.0");

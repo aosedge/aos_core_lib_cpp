@@ -489,7 +489,7 @@ void Node::Convert(const InstanceStatus& status, aos::InstanceInfo& info) const
 {
     static_cast<InstanceIdent&>(info) = static_cast<const InstanceIdent&>(status);
     info.mRuntimeID                   = status.mRuntimeID;
-    info.mPreinstalled                = status.mPreinstalled;
+    info.mPersistent                  = status.mPersistent;
 }
 
 } // namespace aos::cm::launcher
