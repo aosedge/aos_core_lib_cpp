@@ -127,13 +127,13 @@ InstanceStatus CreateInstanceStatus(
 }
 
 InstanceStatus CreateInstanceStatus(const InstanceInfo& instance, InstanceStateEnum state,
-    const UpdateItemTypeEnum type = UpdateItemTypeEnum::eService, bool preinstalled = false)
+    const UpdateItemTypeEnum type = UpdateItemTypeEnum::eService, bool persistent = false)
 {
     InstanceStatus status = CreateInstanceStatus(
         static_cast<const InstanceIdent&>(instance), instance.mVersion, instance.mRuntimeID, state);
 
-    status.mType         = type;
-    status.mPreinstalled = preinstalled;
+    status.mType       = type;
+    status.mPersistent = persistent;
 
     return status;
 }
@@ -473,7 +473,7 @@ TEST_F(LauncherTest, DoNotSendUpdateInstancesStatusesBeforeModuleStart)
             UpdateItemTypeEnum::eComponent, true),
     };
 
-    const auto cPreinstalledComponent = static_cast<const InstanceIdent&>(cRuntime0Components[0]);
+    const auto cPersistentComponent = static_cast<const InstanceIdent&>(cRuntime0Components[0]);
 
     EXPECT_CALL(mRuntime0, Start).WillOnce(Invoke([&]() {
         mLauncher.OnInstancesStatusesReceived(
@@ -485,8 +485,8 @@ TEST_F(LauncherTest, DoNotSendUpdateInstancesStatusesBeforeModuleStart)
     std::promise<void> startInstancePromise;
 
     EXPECT_CALL(mRuntime0, StartInstance).WillOnce(Invoke([&](const InstanceInfo& info, InstanceStatus& status) {
-        EXPECT_EQ(static_cast<const InstanceIdent&>(info), cPreinstalledComponent);
-        EXPECT_TRUE(info.mPreinstalled);
+        EXPECT_EQ(static_cast<const InstanceIdent&>(info), cPersistentComponent);
+        EXPECT_TRUE(info.mPersistent);
 
         status = cRuntime0Components[0];
 
@@ -515,7 +515,7 @@ TEST_F(LauncherTest, DoNotSendUpdateInstancesStatusesBeforeModuleStart)
     ASSERT_EQ(mReceivedStatuses.Size(), 1);
     EXPECT_EQ(mReceivedStatuses[0], cRuntime0Components[0]);
 
-    EXPECT_CALL(mRuntime0, StopInstance(cPreinstalledComponent, _)).Times(0);
+    EXPECT_CALL(mRuntime0, StopInstance(cPersistentComponent, _)).Times(0);
 
     err = mLauncher.Stop();
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
@@ -2537,11 +2537,11 @@ TEST_F(LauncherTest, OnInstancesStatusesReceivedReturnsSendError)
     EXPECT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 }
 
-TEST_F(LauncherTest, OnInstancesStatusesReceivedSkipsKnownPreinstalledComponent)
+TEST_F(LauncherTest, OnInstancesStatusesReceivedSkipsKnownPersistentComponent)
 {
     auto cComponentInfo = CreateInstanceInfo("item0", 0, "1.0.0", "runtime0", UpdateItemTypeEnum::eComponent);
 
-    cComponentInfo.mPreinstalled = true;
+    cComponentInfo.mPersistent = true;
 
     const auto cStatus
         = CreateInstanceStatus(cComponentInfo, InstanceStateEnum::eActive, UpdateItemTypeEnum::eComponent, true);
@@ -2568,7 +2568,7 @@ TEST_F(LauncherTest, OnInstancesStatusesReceivedSkipsKnownPreinstalledComponent)
     EXPECT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 }
 
-TEST_F(LauncherTest, OnInstancesStatusesReceivedFailsToStorePreinstalledComponent)
+TEST_F(LauncherTest, OnInstancesStatusesReceivedFailsToStorePersistentComponent)
 {
     const auto cStatus = CreateInstanceStatus(CreateInstanceInfo("item0", 0, "1.0.0", "runtime0"),
         InstanceStateEnum::eActive, UpdateItemTypeEnum::eComponent, true);

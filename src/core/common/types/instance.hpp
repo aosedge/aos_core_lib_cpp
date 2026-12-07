@@ -30,7 +30,7 @@ struct InstanceInfoData {
     StaticString<cFilePathLen>         mStatePath;
     EnvVarArray                        mEnvVars;
     Optional<InstanceMonitoringParams> mMonitoringParams;
-    bool                               mPreinstalled {};
+    bool                               mPersistent {};
 
     /**
      * Compares instance info data.
@@ -44,7 +44,7 @@ struct InstanceInfoData {
             && lhs.mOwnerID == rhs.mOwnerID && lhs.mSubjectType == rhs.mSubjectType && lhs.mUID == rhs.mUID
             && lhs.mGID == rhs.mGID && lhs.mPriority == rhs.mPriority && lhs.mStoragePath == rhs.mStoragePath
             && lhs.mStatePath == rhs.mStatePath && lhs.mEnvVars == rhs.mEnvVars
-            && lhs.mMonitoringParams == rhs.mMonitoringParams && lhs.mPreinstalled == rhs.mPreinstalled;
+            && lhs.mMonitoringParams == rhs.mMonitoringParams && lhs.mPersistent == rhs.mPersistent;
     };
 
     /**
@@ -96,7 +96,7 @@ struct InstanceStatusData {
     EnvVarStatusArray                         mEnvVarsStatuses;
     InstanceState                             mState;
     Error                                     mError;
-    bool                                      mPreinstalled {};
+    bool                                      mPersistent {};
 
     /**
      * Compares instance status data.
@@ -109,7 +109,7 @@ struct InstanceStatusData {
         return lhs.mNodeID == rhs.mNodeID && lhs.mRuntimeID == rhs.mRuntimeID
             && lhs.mManifestDigest == rhs.mManifestDigest && lhs.mStateChecksum == rhs.mStateChecksum
             && lhs.mEnvVarsStatuses == rhs.mEnvVarsStatuses && lhs.mState == rhs.mState && lhs.mError == rhs.mError
-            && lhs.mPreinstalled == rhs.mPreinstalled;
+            && lhs.mPersistent == rhs.mPersistent;
     };
 
     /**

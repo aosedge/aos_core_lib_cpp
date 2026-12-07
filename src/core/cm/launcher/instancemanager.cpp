@@ -128,7 +128,7 @@ Error InstanceManager::Stop()
     mActiveInstances.Clear();
     mScheduledInstances.Clear();
     mCachedInstances.Clear();
-    mPreinstalledComponents.Clear();
+    mPersistentComponents.Clear();
     mRunningInstances.Clear();
 
     return ErrorEnum::eNone;
@@ -160,9 +160,9 @@ Array<SharedPtr<Instance>>& InstanceManager::GetScheduledInstances()
     return mScheduledInstances;
 }
 
-Array<InstanceStatus>& InstanceManager::GetPreinstalledComponents()
+Array<InstanceStatus>& InstanceManager::GetPersistentComponents()
 {
-    return mPreinstalledComponents;
+    return mPersistentComponents;
 }
 
 Array<InstanceStatus>& InstanceManager::GetRunningInstances()
@@ -173,7 +173,7 @@ Array<InstanceStatus>& InstanceManager::GetRunningInstances()
 Error InstanceManager::UpdateStatus(const InstanceStatus& status)
 {
     Error firstErr;
-    auto& statuses = status.mPreinstalled ? mPreinstalledComponents : mRunningInstances;
+    auto& statuses = status.mPersistent ? mPersistentComponents : mRunningInstances;
 
     auto existing = statuses.FindIf([&status](const InstanceStatus& item) {
         return static_cast<const InstanceIdent&>(item) == static_cast<const InstanceIdent&>(status);
@@ -187,7 +187,7 @@ Error InstanceManager::UpdateStatus(const InstanceStatus& status)
 
     bool missingActiveInstance = false;
 
-    if (!status.mPreinstalled) {
+    if (!status.mPersistent) {
         auto instance = FindActiveInstance(static_cast<const InstanceIdent&>(status));
         if (instance) {
             if (auto err = ApplyNodeStatus(*instance, status); !err.IsNone()) {
@@ -379,12 +379,12 @@ SharedPtr<Instance> InstanceManager::FindActiveInstanceByRuntime(const InstanceI
     return it != mActiveInstances.end() ? *it : SharedPtr<Instance>();
 }
 
-InstanceStatus* InstanceManager::FindPreinstalledComponent(const InstanceIdent& id)
+InstanceStatus* InstanceManager::FindPersistentComponent(const InstanceIdent& id)
 {
-    auto component = mPreinstalledComponents.FindIf(
+    auto component = mPersistentComponents.FindIf(
         [&id](const InstanceStatus& status) { return static_cast<const InstanceIdent&>(status) == id; });
 
-    return component != mPreinstalledComponents.end() ? component : nullptr;
+    return component != mPersistentComponents.end() ? component : nullptr;
 }
 
 void InstanceManager::UpdateMonitoringData(const Array<monitoring::InstanceMonitoringData>& monitoringData)
@@ -622,8 +622,7 @@ bool InstanceManager::IsScheduled(const InstanceIdent& id)
 Error InstanceManager::UpdateRunningInstances(const String& nodeID, const Array<InstanceStatus>& statuses)
 {
     (void)mRunningInstances.RemoveIf([&nodeID](const InstanceStatus& status) { return status.mNodeID == nodeID; });
-    (void)mPreinstalledComponents.RemoveIf(
-        [&nodeID](const InstanceStatus& status) { return status.mNodeID == nodeID; });
+    (void)mPersistentComponents.RemoveIf([&nodeID](const InstanceStatus& status) { return status.mNodeID == nodeID; });
 
     Error firstErr;
     for (const auto& status : statuses) {
@@ -637,8 +636,8 @@ Error InstanceManager::UpdateRunningInstances(const String& nodeID, const Array<
 
 Error InstanceManager::SetStatus(const InstanceStatus& status)
 {
-    if (status.mPreinstalled) {
-        return SetStatus(mPreinstalledComponents, status);
+    if (status.mPersistent) {
+        return SetStatus(mPersistentComponents, status);
     }
 
     Error firstErr;

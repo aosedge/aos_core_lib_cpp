@@ -653,7 +653,7 @@ Error Launcher::HandleComponentStatus(const aos::InstanceStatus& status)
         return mStorage->RemoveInstanceInfo(status);
     }
 
-    if (!status.mPreinstalled) {
+    if (!status.mPersistent) {
         return ErrorEnum::eNone;
     }
 
@@ -672,7 +672,7 @@ Error Launcher::HandleComponentStatus(const aos::InstanceStatus& status)
         = status; // NOSONAR cpp:S5912 - intentional copy of InstanceIdent base only
     instanceInfo->mRuntimeID      = status.mRuntimeID;
     instanceInfo->mManifestDigest = status.mManifestDigest;
-    instanceInfo->mPreinstalled   = status.mPreinstalled;
+    instanceInfo->mPersistent     = status.mPersistent;
 
     if (auto err = mStorage->UpdateInstanceInfo(*instanceInfo); !err.IsNone()) {
         return AOS_ERROR_WRAP(err);
@@ -1777,9 +1777,9 @@ RetWithError<Launcher::InstanceData*> Launcher::AddInstanceData(const InstanceIn
     itInstance->mInfo = instanceInfo;
     static_cast<InstanceIdent&>(itInstance->mStatus)
         = instanceInfo; // NOSONAR cpp:S5912 - intentional copy of InstanceIdent base only
-    itInstance->mStatus.mRuntimeID    = instanceInfo.mRuntimeID;
-    itInstance->mStatus.mState        = InstanceStateEnum::eInactive;
-    itInstance->mStatus.mPreinstalled = instanceInfo.mPreinstalled;
+    itInstance->mStatus.mRuntimeID  = instanceInfo.mRuntimeID;
+    itInstance->mStatus.mState      = InstanceStateEnum::eInactive;
+    itInstance->mStatus.mPersistent = instanceInfo.mPersistent;
 
     if (auto err = mInstanceIDProvider->GetInstanceID(instanceInfo, itInstance->mInstanceID); !err.IsNone()) {
         (void)mInstances.Erase(itInstance);

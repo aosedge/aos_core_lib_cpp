@@ -129,7 +129,7 @@ Error UnitStatusHandler::SendFullUnitStatus()
         return AOS_ERROR_WRAP(err);
     }
 
-    if (auto err = SetItemsForPreinstalledInstances(); !err.IsNone()) {
+    if (auto err = SetItemsForPersistentInstances(); !err.IsNone()) {
         return AOS_ERROR_WRAP(err);
     }
 
@@ -303,7 +303,7 @@ void UnitStatusHandler::OnInstancesStatusesChanged(const Array<InstanceStatus>& 
         });
         if (itemIt == mUnitStatus.mInstances->end()) {
             if (auto err = mUnitStatus.mInstances->EmplaceBack(
-                    status.mItemID, status.mType, status.mSubjectID, status.mVersion, status.mPreinstalled);
+                    status.mItemID, status.mType, status.mSubjectID, status.mVersion, status.mPersistent);
                 !err.IsNone()) {
                 LOG_ERR() << "Failed to emplace instances statuses" << Log::Field(err);
                 return;
@@ -495,7 +495,7 @@ Error UnitStatusHandler::SetInstancesStatus()
         });
         if (it == mUnitStatus.mInstances->end()) {
             if (auto err = mUnitStatus.mInstances->EmplaceBack(
-                    status.mItemID, status.mType, status.mSubjectID, status.mVersion, status.mPreinstalled);
+                    status.mItemID, status.mType, status.mSubjectID, status.mVersion, status.mPersistent);
                 !err.IsNone()) {
                 return AOS_ERROR_WRAP(err);
             }
@@ -614,8 +614,8 @@ void UnitStatusHandler::StartTimer()
 
                 LOG_INF() << "Send delta unit status";
 
-                if (auto err = SetItemsForPreinstalledInstances(); !err.IsNone()) {
-                    LOG_ERR() << "Failed to set items for preinstalled instances" << Log::Field(err);
+                if (auto err = SetItemsForPersistentInstances(); !err.IsNone()) {
+                    LOG_ERR() << "Failed to set items for persistent instances" << Log::Field(err);
                 }
 
                 LogUnitStatus();
@@ -634,14 +634,14 @@ void UnitStatusHandler::StartTimer()
     }
 }
 
-Error UnitStatusHandler::SetItemsForPreinstalledInstances()
+Error UnitStatusHandler::SetItemsForPersistentInstances()
 {
     if (!mUnitStatus.mInstances.HasValue()) {
         return ErrorEnum::eNone;
     }
 
     for (const auto& instanceStatuses : *mUnitStatus.mInstances) {
-        if (!instanceStatuses.mPreinstalled) {
+        if (!instanceStatuses.mPersistent) {
             continue;
         }
 
@@ -653,9 +653,9 @@ Error UnitStatusHandler::SetItemsForPreinstalledInstances()
             return itemStatus.mItemID == instanceStatuses.mItemID && itemStatus.mVersion == instanceStatuses.mVersion;
         });
         if (itemIt != mUnitStatus.mUpdateItems->end()) {
-            itemIt->mPreinstalled = true;
+            itemIt->mPersistent = true;
         } else {
-            LOG_DBG() << "Add item for preinstalled instance" << Log::Field("itemID", instanceStatuses.mItemID)
+            LOG_DBG() << "Add item for persistent instance" << Log::Field("itemID", instanceStatuses.mItemID)
                       << Log::Field("type", instanceStatuses.mType) << Log::Field("version", instanceStatuses.mVersion);
 
             if (auto err = mUnitStatus.mUpdateItems->EmplaceBack(

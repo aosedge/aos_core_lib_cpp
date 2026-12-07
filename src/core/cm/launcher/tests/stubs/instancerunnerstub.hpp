@@ -44,7 +44,7 @@ public:
     {
         mNodeInstances.clear();
         mInstanceStatuses.clear();
-        mPreinstalledComponents.clear();
+        mPersistentComponents.clear();
         mAutoUpdateStatuses = autoUpdateStatuses;
         mStatusReceiver     = &statusReceiver;
         mInitialState       = initialState;
@@ -74,11 +74,11 @@ public:
         mInstanceStatuses = statuses;
     }
 
-    void SetPreinstalledComponents(const std::vector<InstanceStatus>& preinstalledComponents)
+    void SetPersistentComponents(const std::vector<InstanceStatus>& persistentComponents)
     {
         std::lock_guard lock {mMutex};
 
-        mPreinstalledComponents = preinstalledComponents;
+        mPersistentComponents = persistentComponents;
     }
 
     void SendInitialStatuses(const String& nodeID)
@@ -121,7 +121,7 @@ public:
 
                 if (mAutoUpdateStatuses) {
                     mInstanceStatuses.clear();
-                    mInstanceStatuses.reserve(startInstances.Size() + mPreinstalledComponents.size());
+                    mInstanceStatuses.reserve(startInstances.Size() + mPersistentComponents.size());
 
                     for (const auto& inst : startInstances) {
                         InstanceStatus status;
@@ -138,8 +138,8 @@ public:
                         mInstanceStatuses.push_back(status);
                     }
 
-                    for (const auto& preinstalled : mPreinstalledComponents) {
-                        mInstanceStatuses.push_back(preinstalled);
+                    for (const auto& persistent : mPersistentComponents) {
+                        mInstanceStatuses.push_back(persistent);
                     }
                 }
 
@@ -182,7 +182,7 @@ private:
 
     bool                        mAutoUpdateStatuses {true};
     std::vector<InstanceStatus> mInstanceStatuses {};
-    std::vector<InstanceStatus> mPreinstalledComponents {};
+    std::vector<InstanceStatus> mPersistentComponents {};
     aos::InstanceStateEnum      mInitialState {aos::InstanceStateEnum::eActivating};
 };
 

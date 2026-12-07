@@ -142,7 +142,7 @@ struct InstanceMonitoringData : public InstanceIdent {
     StaticString<cIDLen>   mNodeID;
     MonitoringDataArray    mItems;
     InstanceStateInfoArray mStates;
-    bool                   mPreinstalled {};
+    bool                   mPersistent {};
 
     /**
      * Compares instance monitoring data.
@@ -153,7 +153,7 @@ struct InstanceMonitoringData : public InstanceIdent {
     friend bool operator==(const InstanceMonitoringData& lhs, const InstanceMonitoringData& rhs)
     {
         return (static_cast<const InstanceIdent&>(lhs) == rhs) && lhs.mNodeID == rhs.mNodeID && lhs.mItems == rhs.mItems
-            && lhs.mStates == rhs.mStates && lhs.mPreinstalled == rhs.mPreinstalled;
+            && lhs.mStates == rhs.mStates && lhs.mPersistent == rhs.mPersistent;
     };
 
     /**
