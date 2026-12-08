@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <core/common/crypto/cryptoutils.hpp>
 #include <core/common/tools/logger.hpp>
 
 #include "provisionmanager.hpp"
@@ -15,12 +16,15 @@ namespace aos::iam::provisionmanager {
  * Public
  **********************************************************************************************************************/
 
-Error ProvisionManager::Init(ProvisionManagerCallbackItf& callback, certhandler::CertHandlerItf& certHandler)
+Error ProvisionManager::Init(ProvisionManagerCallbackItf& callback, certhandler::CertHandlerItf& certHandler,
+    crypto::CertLoaderItf& certLoader, AllocatorItf& allocator)
 {
     LOG_DBG() << "Init provision manager";
 
     mCallback    = &callback;
     mCertHandler = &certHandler;
+    mCertLoader  = &certLoader;
+    mAllocator   = &allocator;
 
     return aos::ErrorEnum::eNone;
 }
@@ -85,7 +89,77 @@ Error ProvisionManager::FinishProvisioning(const String& password)
 {
     LOG_INF() << "Finish provisioning";
 
-    return AOS_ERROR_WRAP(mCallback->OnFinishProvisioning(password));
+    StaticString<cIDLen> systemID;
+
+    if (auto err = GetSystemID(systemID); !err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    if (auto err = mCallback->OnFinishProvisioning(password); !err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    LOG_INF() << "Provisioning finished" << Log::Field("systemID", systemID);
+
+    return ErrorEnum::eNone;
+}
+
+Error ProvisionManager::GetSystemID(String& systemID) const
+{
+    LOG_DBG() << "Get system ID";
+
+    auto [storageIDs, err] = GetCertKeyStorageIDs();
+    if (!err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    auto certInfo = MakeUnique<CertInfo>(mAllocator);
+    if (!certInfo) {
+        return AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
+    }
+
+    bool isFirstCert = true;
+
+    systemID.Clear();
+
+    for (const auto& storageID : storageIDs) {
+        err = mCertHandler->GetCertKey(storageID, {}, {}, *certInfo);
+        if (err.Is(ErrorEnum::eNotFound)) {
+            LOG_DBG() << "No certificate in storage" << Log::Field("storageID", storageID);
+
+            continue;
+        }
+
+        if (!err.IsNone()) {
+            return AOS_ERROR_WRAP(err);
+        }
+
+        // A certificate without the system ID has the empty one: all the certificates shall have the same value.
+        StaticString<cIDLen> certSystemID;
+
+        err = crypto::GetSystemIDByCertURL(*mCertLoader, certInfo->mCertURL, certSystemID);
+        if (!err.IsNone() && !err.Is(ErrorEnum::eNotFound)) {
+            return AOS_ERROR_WRAP(err);
+        }
+
+        if (isFirstCert) {
+            if (err = systemID.Assign(certSystemID); !err.IsNone()) {
+                return AOS_ERROR_WRAP(err);
+            }
+
+            isFirstCert = false;
+
+            continue;
+        }
+
+        if (systemID != certSystemID) {
+            systemID.Clear();
+
+            return AOS_ERROR_WRAP(Error(ErrorEnum::eInvalidArgument, "system ID differs between certificates"));
+        }
+    }
+
+    return ErrorEnum::eNone;
 }
 
 Error ProvisionManager::Deprovision(const String& password)

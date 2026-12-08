@@ -38,6 +38,7 @@ public:
     MOCK_METHOD(
         Error, UpdateRootCerts, (const Array<StaticString<crypto::cCertPEMLen>>&, Array<CertInfo>&), (override));
     MOCK_METHOD(Error, FinishProvisioning, (const String& password), (override));
+    MOCK_METHOD(Error, GetSystemID, (String&), (const, override));
     MOCK_METHOD(Error, Deprovision, (const String& password), (override));
 };
 
