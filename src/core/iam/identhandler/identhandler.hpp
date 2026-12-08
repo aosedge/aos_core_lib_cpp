@@ -92,7 +92,6 @@ private:
 
     void  OnCertKeyChanged(const CertInfo& info) override;
     Error GetSystemIDFromOnlineCert(String& systemID);
-    Error GetSystemIDFromCertURL(const String& certURL, String& systemID);
 
     Mutex                       mMutex;
     StaticString<cIDLen>        mSystemID;
