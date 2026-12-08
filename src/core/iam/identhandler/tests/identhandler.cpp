@@ -32,7 +32,7 @@ namespace {
 constexpr auto cUnitModel   = "unitModel";
 constexpr auto cUnitVersion = "1.0.0";
 constexpr auto cSystemID    = "systemID";
-constexpr auto cCertURL     = "file:///online.pem";
+constexpr auto cCertURL     = "file:///iam.pem";
 
 class SubjectsListenerStub : public iamclient::SubjectsListenerItf {
 public:
@@ -69,9 +69,9 @@ protected:
         return mIdentHandler.Init(mIdentModule, mCertProvider, mCertLoader, mAllocator, provisioningMode);
     }
 
-    void ExpectOnlineCert(const std::vector<std::string>& subjectURLs)
+    void ExpectIAMCert(const std::vector<std::string>& subjectURLs)
     {
-        EXPECT_CALL(mCertProvider, GetCertKey(String("online"), _, _, _))
+        EXPECT_CALL(mCertProvider, GetCertKey(String("iam"), _, _, _))
             .WillOnce(Invoke([](const String&, const Array<uint8_t>&, const Array<uint8_t>&, CertInfo& certInfo) {
                 certInfo.mCertURL = cCertURL;
 
@@ -100,7 +100,7 @@ protected:
 
     void ExpectSubscribe()
     {
-        EXPECT_CALL(mCertProvider, SubscribeCertKeyListener(String("online"), _))
+        EXPECT_CALL(mCertProvider, SubscribeCertKeyListener(String("iam"), _))
             .WillOnce(Invoke([this](const String&, iamclient::CertKeyListenerItf& listener) {
                 mCertKeyListener = &listener;
 
@@ -110,7 +110,7 @@ protected:
 
     void StartSubscribed(const std::vector<std::string>& subjectURLs)
     {
-        ExpectOnlineCert(subjectURLs);
+        ExpectIAMCert(subjectURLs);
         ExpectSubscribe();
 
         auto err = mIdentHandler.Start();
@@ -208,7 +208,7 @@ TEST_F(IdentHandlerTest, StartInProvisioningModeDoesNotSubscribe)
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 }
 
-TEST_F(IdentHandlerTest, StartReadsSystemIDFromOnlineCert)
+TEST_F(IdentHandlerTest, StartReadsSystemIDFromIAMCert)
 {
     auto err = InitHandler();
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
@@ -248,7 +248,7 @@ TEST_F(IdentHandlerTest, StartFailsOnSubscribeError)
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 }
 
-TEST_F(IdentHandlerTest, StartSucceedsWhenOnlineCertIsNotAvailable)
+TEST_F(IdentHandlerTest, StartSucceedsWhenIAMCertIsNotAvailable)
 {
     auto err = InitHandler();
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
@@ -290,7 +290,7 @@ TEST_F(IdentHandlerTest, GetSystemInfoReadsSystemIDWhenEmpty)
     auto err = InitHandler();
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
-    ExpectOnlineCert({std::string("urn:aos:unit:") + cSystemID});
+    ExpectIAMCert({std::string("urn:aos:unit:") + cSystemID});
 
     auto systemInfo = std::make_unique<SystemInfo>();
 
@@ -316,7 +316,7 @@ TEST_F(IdentHandlerTest, GetSystemInfoReadsSystemIDInProvisioningMode)
     err = mIdentHandler.Start();
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
-    // Online cert is not available until provisioning applies it.
+    // IAM cert is not available until provisioning applies it.
     EXPECT_CALL(mCertProvider, GetCertKey).WillOnce(Return(ErrorEnum::eNotFound));
 
     auto systemInfo = std::make_unique<SystemInfo>();
@@ -326,7 +326,7 @@ TEST_F(IdentHandlerTest, GetSystemInfoReadsSystemIDInProvisioningMode)
 
     EXPECT_TRUE(systemInfo->mSystemID.IsEmpty());
 
-    ExpectOnlineCert({std::string("urn:aos:unit:") + cSystemID});
+    ExpectIAMCert({std::string("urn:aos:unit:") + cSystemID});
 
     err = mIdentHandler.GetSystemInfo(*systemInfo);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
@@ -339,7 +339,7 @@ TEST_F(IdentHandlerTest, SystemIDIsEmptyWhenCertHasNoSystemIDURL)
     auto err = InitHandler();
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
-    ExpectOnlineCert({"https://example.com", "urn:aos:unit:"});
+    ExpectIAMCert({"https://example.com", "urn:aos:unit:"});
 
     auto systemInfo = std::make_unique<SystemInfo>();
 
@@ -356,7 +356,7 @@ TEST_F(IdentHandlerTest, OnCertChangedUpdatesSystemID)
 
     StartSubscribed({std::string("urn:aos:unit:") + cSystemID});
 
-    constexpr auto cNewCertURL  = "file:///online-new.pem";
+    constexpr auto cNewCertURL  = "file:///iam-new.pem";
     constexpr auto cNewSystemID = "newSystemID";
 
     // Cert info from the notification is used, cert provider is not called back.
@@ -374,20 +374,47 @@ TEST_F(IdentHandlerTest, OnCertChangedUpdatesSystemID)
     EXPECT_STREQ(systemInfo->mSystemID.CStr(), cNewSystemID);
 }
 
-TEST_F(IdentHandlerTest, OnCertChangedKeepsSystemIDWhenNewCertHasNoSystemID)
+TEST_F(IdentHandlerTest, OnCertChangedClearsSystemIDWhenNewCertHasNoSystemID)
 {
     auto err = InitHandler();
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     StartSubscribed({std::string("urn:aos:unit:") + cSystemID});
 
-    constexpr auto cNewCertURL = "file:///online-new.pem";
+    constexpr auto cNewCertURL = "file:///iam-new.pem";
 
     ExpectCertChain(cNewCertURL, {"https://example.com"});
 
     NotifyCertChanged(cNewCertURL);
 
     auto systemInfo = std::make_unique<SystemInfo>();
+
+    err = mIdentHandler.GetSystemInfo(*systemInfo);
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    EXPECT_TRUE(systemInfo->mSystemID.IsEmpty());
+    EXPECT_STREQ(systemInfo->mUnitModel.CStr(), cUnitModel);
+}
+
+TEST_F(IdentHandlerTest, OnCertChangedSetsSystemIDWhenNodeWasWithoutSystemID)
+{
+    auto err = InitHandler();
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    StartSubscribed({"https://example.com"});
+
+    auto systemInfo = std::make_unique<SystemInfo>();
+
+    err = mIdentHandler.GetSystemInfo(*systemInfo);
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    EXPECT_TRUE(systemInfo->mSystemID.IsEmpty());
+
+    constexpr auto cNewCertURL = "file:///iam-new.pem";
+
+    ExpectCertChain(cNewCertURL, {std::string("urn:aos:unit:") + cSystemID});
+
+    NotifyCertChanged(cNewCertURL);
 
     err = mIdentHandler.GetSystemInfo(*systemInfo);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
@@ -439,7 +466,7 @@ TEST_F(IdentHandlerTest, GetSystemInfoReturnsEmptySystemIDOnInvalidCertChain)
     auto err = InitHandler();
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
-    EXPECT_CALL(mCertProvider, GetCertKey(String("online"), _, _, _))
+    EXPECT_CALL(mCertProvider, GetCertKey(String("iam"), _, _, _))
         .Times(3)
         .WillRepeatedly(Invoke([](const String&, const Array<uint8_t>&, const Array<uint8_t>&, CertInfo& certInfo) {
             certInfo.mCertURL = cCertURL;
