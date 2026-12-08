@@ -13,8 +13,7 @@ namespace aos::cm::launcher {
 
 auto FilterActiveNodes(Array<Node>& array)
 {
-    auto cmp
-        = [](const Node& node) { return node.IsConnected() && node.GetInfo().mState == NodeStateEnum::eProvisioned; };
+    auto cmp = [](const Node& node) { return node.IsConnected() && node.GetInfo().mState == NodeStateEnum::eAttached; };
 
     return Filter(array, cmp);
 }
@@ -23,8 +22,7 @@ auto FilterConnectedNodes(Array<Node>& array)
 {
     auto cmp = [](const Node& node) {
         return node.IsConnected()
-            && (node.GetInfo().mState == NodeStateEnum::eProvisioned
-                || node.GetInfo().mState == NodeStateEnum::ePaused);
+            && (node.GetInfo().mState == NodeStateEnum::eAttached || node.GetInfo().mState == NodeStateEnum::ePaused);
     };
 
     return Filter(array, cmp);
@@ -70,7 +68,7 @@ Error NodeManager::Start()
 
         LOG_DBG() << "Get node info" << Log::Field("nodeID", nodeID) << Log::Field("state", nodeInfo->mState);
 
-        // Add online provisioned node
+        // Add node
         if (auto err = mNodes.EmplaceBack(); !err.IsNone()) {
             return AOS_ERROR_WRAP(err);
         }
@@ -342,8 +340,8 @@ Error NodeManager::ResendInstances(UniqueLock<Mutex>& lock, const Array<StaticSt
 
 bool NodeManager::UpdateNodeInfo(const UnitNodeInfo& info)
 {
-    // Don't wait for instanse status for unprovisioned nodes(offline/online doesnt matter)
-    if (info.mState != NodeStateEnum::eProvisioned && info.mState != NodeStateEnum::ePaused
+    // Don't wait for instance status for nodes that don't run services (offline/online doesn't matter)
+    if (info.mState != NodeStateEnum::eAttached && info.mState != NodeStateEnum::ePaused
         && mNodesExpectedToSendStatus.Remove(info.mNodeID) != 0) {
         if (auto err = mStatusUpdateCondVar.NotifyAll(); !err.IsNone()) {
             LOG_ERR() << "Can't notify status update" << Log::Field(AOS_ERROR_WRAP(err));

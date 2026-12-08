@@ -465,7 +465,7 @@ Error Balancer::PerformPolicyBalancing(Array<SharedPtr<Instance>>& instances)
             continue;
         }
 
-        if (!node->IsConnected() || node->GetInfo().mState != NodeStateEnum::eProvisioned) {
+        if (!node->IsConnected() || node->GetInfo().mState != NodeStateEnum::eAttached) {
             LOG_WRN() << "Node is skipped from balancing" << Log::Field("nodeID", info.mNodeID);
 
             continue;
@@ -484,10 +484,10 @@ Error Balancer::PerformPolicyBalancing(Array<SharedPtr<Instance>>& instances)
 Error Balancer::UpdateMonitoringData(bool isInitialUpdate)
 {
     for (auto& node : mNodeManager->GetNodes()) {
-        // Only connected provisioned nodes participate in scheduling. Nevertheless, paused nodes must still remain in
+        // Only connected attached nodes participate in scheduling. Nevertheless, paused nodes must still remain in
         // mNodes so stop instance requests can be sent to them. Still, GetAverageMonitoring can fail, so skip
-        // monitoring data request for non-provisioned or disconnected nodes.
-        if (!node.IsConnected() || node.GetInfo().mState != NodeStateEnum::eProvisioned) {
+        // monitoring data request for non-attached or disconnected nodes.
+        if (!node.IsConnected() || node.GetInfo().mState != NodeStateEnum::eAttached) {
             continue;
         }
         const auto& nodeID = node.GetInfo().mNodeID;

@@ -225,9 +225,9 @@ TEST_F(CMMonitoring, OnNodeInfoChanged)
 
     std::array nodeInfos = {
         CreateUnitNodeInfo("node1", NodeStateEnum::eUnprovisioned, false),
-        CreateUnitNodeInfo("node1", NodeStateEnum::eProvisioned, true),
+        CreateUnitNodeInfo("node1", NodeStateEnum::eAttached, true),
         CreateUnitNodeInfo("node2", NodeStateEnum::eUnprovisioned, false),
-        CreateUnitNodeInfo("node2", NodeStateEnum::eProvisioned, true),
+        CreateUnitNodeInfo("node2", NodeStateEnum::eAttached, true),
     };
 
     for (const auto& nodeInfo : nodeInfos) {
@@ -247,7 +247,7 @@ TEST_F(CMMonitoring, OnNodeInfoChanged)
     EXPECT_EQ(monitoring->mNodes[0].mStates[0].mState.GetValue(), NodeStateEnum::eUnprovisioned);
     EXPECT_EQ(monitoring->mNodes[0].mStates[0].mIsConnected, false);
 
-    EXPECT_EQ(monitoring->mNodes[0].mStates[1].mState.GetValue(), NodeStateEnum::eProvisioned);
+    EXPECT_EQ(monitoring->mNodes[0].mStates[1].mState.GetValue(), NodeStateEnum::eAttached);
     EXPECT_EQ(monitoring->mNodes[0].mStates[1].mIsConnected, true);
 
     EXPECT_EQ(monitoring->mNodes[1].mNodeID, "node2");
@@ -257,7 +257,7 @@ TEST_F(CMMonitoring, OnNodeInfoChanged)
     EXPECT_EQ(monitoring->mNodes[1].mStates[0].mState.GetValue(), NodeStateEnum::eUnprovisioned);
 
     EXPECT_EQ(monitoring->mNodes[1].mStates[1].mIsConnected, true);
-    EXPECT_EQ(monitoring->mNodes[1].mStates[1].mState.GetValue(), NodeStateEnum::eProvisioned);
+    EXPECT_EQ(monitoring->mNodes[1].mStates[1].mState.GetValue(), NodeStateEnum::eAttached);
 
     EXPECT_CALL(mCloudConnection, UnsubscribeListener).WillOnce(Return(ErrorEnum::eNone));
 
@@ -450,11 +450,11 @@ TEST_F(CMMonitoringErrors, NodeCapacityExceeded)
 
     // Same state is not duplicated, states are rotated when full
 
-    mMonitoring.OnNodeInfoChanged(*CreateUnitNodeInfo("node0", NodeStateEnum::eProvisioned, true));
-    mMonitoring.OnNodeInfoChanged(*CreateUnitNodeInfo("node0", NodeStateEnum::eProvisioned, true));
+    mMonitoring.OnNodeInfoChanged(*CreateUnitNodeInfo("node0", NodeStateEnum::eAttached, true));
+    mMonitoring.OnNodeInfoChanged(*CreateUnitNodeInfo("node0", NodeStateEnum::eAttached, true));
 
     for (size_t i = 0; i < cMonitoringItemsCount + 1; ++i) {
-        mMonitoring.OnNodeInfoChanged(*CreateUnitNodeInfo("node0", NodeStateEnum::eProvisioned, i % 2 == 0));
+        mMonitoring.OnNodeInfoChanged(*CreateUnitNodeInfo("node0", NodeStateEnum::eAttached, i % 2 == 0));
     }
 
     for (size_t i = 0; i < cMonitoringItemsCount + 1; ++i) {
@@ -468,10 +468,10 @@ TEST_F(CMMonitoringErrors, NodeCapacityExceeded)
 
     for (size_t i = 1; i < cMaxNumNodes; ++i) {
         mMonitoring.OnNodeInfoChanged(
-            *CreateUnitNodeInfo(("node" + std::to_string(i)).c_str(), NodeStateEnum::eProvisioned, true));
+            *CreateUnitNodeInfo(("node" + std::to_string(i)).c_str(), NodeStateEnum::eAttached, true));
     }
 
-    mMonitoring.OnNodeInfoChanged(*CreateUnitNodeInfo("extraNode", NodeStateEnum::eProvisioned, true));
+    mMonitoring.OnNodeInfoChanged(*CreateUnitNodeInfo("extraNode", NodeStateEnum::eAttached, true));
 
     auto err = mMonitoring.OnMonitoringReceived(*CreateNodeMonitoringData("extraNode", Time::Now()));
     EXPECT_TRUE(err.Is(ErrorEnum::eNoMemory)) << tests::utils::ErrorToStr(err);
