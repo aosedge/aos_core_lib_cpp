@@ -654,6 +654,28 @@ Error SessionContext::GetAttributeValues(
     return GetAttributesValues(pkcsAttributes, values);
 }
 
+Error SessionContext::SetAttributeValues(ObjectHandle object, const Array<ObjectAttribute>& attributes)
+{
+    LockGuard lock {mMutex};
+
+    if (!mFunctionList || !mFunctionList->C_SetAttributeValue) {
+        return ErrorEnum::eWrongState;
+    }
+
+    StaticArray<CK_ATTRIBUTE, cObjectAttributesCount> pkcsAttributes;
+
+    if (auto err = ConvertToPKCS11Attributes(attributes, pkcsAttributes); !err.IsNone()) {
+        return err;
+    }
+
+    if (CK_RV rv = mFunctionList->C_SetAttributeValue(mHandle, object, pkcsAttributes.Get(), pkcsAttributes.Size());
+        rv != CKR_OK) {
+        return static_cast<int32_t>(rv);
+    }
+
+    return ErrorEnum::eNone;
+}
+
 Error SessionContext::FindObjects(const Array<ObjectAttribute>& templ, Array<ObjectHandle>& objects) const
 {
     LockGuard lock {mMutex};

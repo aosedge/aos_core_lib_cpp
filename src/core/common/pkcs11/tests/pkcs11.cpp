@@ -61,6 +61,7 @@ public:
         sFunctionList.C_GetAttributeValue = GetAttributeValue;
         sFunctionList.C_CreateObject      = CreateObject;
         sFunctionList.C_DestroyObject     = DestroyObject;
+        sFunctionList.C_SetAttributeValue = SetAttributeValue;
         sFunctionList.C_SignInit          = SignInit;
         sFunctionList.C_Sign              = Sign;
         sFunctionList.C_DecryptInit       = DecryptInit;
@@ -91,6 +92,7 @@ private:
     static CK_RV Logout(CK_SESSION_HANDLE) { return sRV; }
     static CK_RV InitPIN(CK_SESSION_HANDLE, CK_UTF8CHAR_PTR, CK_ULONG) { return sRV; }
     static CK_RV CreateObject(CK_SESSION_HANDLE, CK_ATTRIBUTE_PTR, CK_ULONG, CK_OBJECT_HANDLE_PTR) { return sRV; }
+    static CK_RV SetAttributeValue(CK_SESSION_HANDLE, CK_OBJECT_HANDLE, CK_ATTRIBUTE_PTR, CK_ULONG) { return sRV; }
     static CK_RV DestroyObject(CK_SESSION_HANDLE, CK_OBJECT_HANDLE) { return sDestroyObjectRV; }
     static CK_RV SignInit(CK_SESSION_HANDLE, CK_MECHANISM_PTR, CK_OBJECT_HANDLE) { return sSignInitRV; }
     static CK_RV Sign(CK_SESSION_HANDLE, CK_BYTE_PTR, CK_ULONG, CK_BYTE_PTR, CK_ULONG_PTR) { return sRV; }
@@ -329,6 +331,64 @@ TEST_F(PKCS11Test, CreateMultipleSessions)
 
     Tie(session3, err) = mSoftHSMEnv.OpenUserSession(mPIN, false);
     ASSERT_TRUE(err.IsNone());
+}
+
+TEST_F(PKCS11Test, SetAttributeValuesOfDataObject)
+{
+    constexpr auto cLabel    = "data";
+    constexpr auto cNewLabel = "new data label";
+    constexpr auto cValue    = "value";
+
+    Error                     err;
+    SharedPtr<SessionContext> session;
+
+    Tie(session, err) = mSoftHSMEnv.OpenUserSession(mPIN, true);
+    ASSERT_TRUE(err.IsNone());
+
+    ObjectClass dataClass = CKO_DATA;
+    CK_BBOOL    isToken   = CK_TRUE;
+
+    StaticArray<ObjectAttribute, 4> templ;
+
+    ASSERT_TRUE(templ.EmplaceBack(CKA_CLASS, Array<uint8_t>(reinterpret_cast<uint8_t*>(&dataClass), sizeof(dataClass)))
+                    .IsNone());
+    ASSERT_TRUE(templ.EmplaceBack(CKA_TOKEN, Array<uint8_t>(&isToken, sizeof(isToken))).IsNone());
+    ASSERT_TRUE(templ.EmplaceBack(CKA_LABEL, String(cLabel).AsByteArray()).IsNone());
+    ASSERT_TRUE(templ.EmplaceBack(CKA_VALUE, String(cValue).AsByteArray()).IsNone());
+
+    ObjectHandle object = CK_INVALID_HANDLE;
+
+    Tie(object, err) = session->CreateObject(templ);
+    ASSERT_TRUE(err.IsNone());
+
+    StaticArray<ObjectAttribute, 1> newLabel;
+
+    ASSERT_TRUE(newLabel.EmplaceBack(CKA_LABEL, String(cNewLabel).AsByteArray()).IsNone());
+
+    ASSERT_TRUE(session->SetAttributeValues(object, newLabel).IsNone());
+
+    StaticArray<uint8_t, 32>       buffer;
+    StaticArray<AttributeType, 1>  types;
+    StaticArray<Array<uint8_t>, 1> values;
+
+    ASSERT_TRUE(buffer.Resize(buffer.MaxSize()).IsNone());
+    ASSERT_TRUE(types.PushBack(CKA_LABEL).IsNone());
+    ASSERT_TRUE(values.PushBack(buffer).IsNone());
+
+    ASSERT_TRUE(session->GetAttributeValues(object, types, values).IsNone());
+
+    EXPECT_EQ(values[0], String(cNewLabel).AsByteArray());
+
+    // SoftHSM doesn't allow to modify the value of a data object.
+    StaticArray<ObjectAttribute, 1> newValue;
+
+    ASSERT_TRUE(newValue.EmplaceBack(CKA_VALUE, String("new value").AsByteArray()).IsNone());
+
+    EXPECT_EQ(session->SetAttributeValues(object, newValue), Error(static_cast<int32_t>(CKR_ATTRIBUTE_READ_ONLY)));
+
+    EXPECT_FALSE(session->SetAttributeValues(CK_INVALID_HANDLE, newLabel).IsNone());
+
+    EXPECT_TRUE(session->DestroyObject(object).IsNone());
 }
 
 TEST_F(PKCS11Test, GenerateRSAKeyPairWithLabel)
@@ -1182,6 +1242,7 @@ TEST_F(PKCS11FakeTest, NoFunctionList)
     EXPECT_TRUE(session->FindObjects(templ, objects).Is(ErrorEnum::eWrongState));
     EXPECT_TRUE(session->CreateObject(templ).mError.Is(ErrorEnum::eWrongState));
     EXPECT_TRUE(session->DestroyObject(1).Is(ErrorEnum::eWrongState));
+    EXPECT_TRUE(session->SetAttributeValues(1, templ).Is(ErrorEnum::eWrongState));
     EXPECT_TRUE(session->Sign(&mechanism, 1, data, output).Is(ErrorEnum::eWrongState));
     EXPECT_TRUE(session->Decrypt(&mechanism, 1, data, output).Is(ErrorEnum::eWrongState));
 
@@ -1228,6 +1289,7 @@ TEST_F(PKCS11FakeTest, LibraryFailures)
     EXPECT_EQ(mSession->FindObjects(templ, objects), cLibraryError);
     EXPECT_EQ(mSession->CreateObject(templ).mError, cLibraryError);
     EXPECT_EQ(mSession->DestroyObject(1), cLibraryError);
+    EXPECT_EQ(mSession->SetAttributeValues(1, templ), cLibraryError);
     EXPECT_EQ(mSession->Sign(&mechanism, 1, data, output), cLibraryError);
     EXPECT_EQ(mSession->Decrypt(&mechanism, 1, data, output), cLibraryError);
 
@@ -1262,6 +1324,7 @@ TEST_F(PKCS11FakeTest, InvalidArguments)
     ASSERT_TRUE(bigTempl.Resize(cObjectAttributesCount + 1, ObjectAttribute {CKA_CLASS, {&value, 1}}).IsNone());
 
     EXPECT_TRUE(mSession->CreateObject(bigTempl).mError.Is(ErrorEnum::eNoMemory));
+    EXPECT_TRUE(mSession->SetAttributeValues(1, bigTempl).Is(ErrorEnum::eNoMemory));
 
     FakeCryptoki::sFindResults = {{CKR_OK, {1}}};
 
