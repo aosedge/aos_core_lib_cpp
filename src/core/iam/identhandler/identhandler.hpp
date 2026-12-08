@@ -23,7 +23,8 @@ namespace aos::iam::identhandler {
 /**
  * Ident handler.
  *
- * System ID is always taken from the online certificate SAN URI (urn:aos:unit:<system-id>).
+ * System ID is always taken from the IAM certificate SAN URI (urn:aos:unit:<system-id>). The certificate may have no
+ * System ID (node is not a member of a unit): System ID is empty in this case.
  * Unit model, version and subjects are provided by the configured ident module.
  */
 class IdentHandler : public iamclient::IdentProviderItf, private iamclient::CertKeyListenerItf {
@@ -88,10 +89,11 @@ public:
     Error UnsubscribeListener(iamclient::SubjectsListenerItf& subjectsListener) override;
 
 private:
-    static constexpr auto cOnlineCert = "online";
+    static constexpr auto cIAMCert = "iam";
 
     void  OnCertKeyChanged(const CertInfo& info) override;
-    Error GetSystemIDFromOnlineCert(String& systemID);
+    Error GetSystemIDFromIAMCert(String& systemID);
+    Error GetSystemIDFromCertURL(const String& certURL, String& systemID);
 
     Mutex                       mMutex;
     StaticString<cIDLen>        mSystemID;
