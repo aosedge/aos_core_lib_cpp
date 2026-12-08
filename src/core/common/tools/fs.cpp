@@ -22,22 +22,6 @@ namespace aos::fs {
 
 namespace {
 
-Error FileErrnoToError(int32_t code)
-{
-    // The errno is kept as the error code, so it is shown when the error is formatted.
-    switch (code) {
-    case EIO:
-    case EBADMSG:
-        return Error(ErrorEnum::eIntegrity, code);
-
-    case ENOENT:
-        return Error(ErrorEnum::eNotFound, code);
-
-    default:
-        return Error(code);
-    }
-}
-
 int StatNoFollow(const char* path, struct stat* st) // NOSONAR cpp:M23_058 - POSIX lstat result type
 {
 #if defined(__ZEPHYR__)
@@ -457,6 +441,22 @@ Error CopyFile(AllocatorItf& allocator, const String& srcPath, const String& dst
     copied = true;
 
     return ErrorEnum::eNone;
+}
+
+Error FileErrnoToError(int32_t code, const char* msg)
+{
+    // The errno is kept as the error code, so it is shown when the error is formatted.
+    switch (code) {
+    case EIO:
+    case EBADMSG:
+        return Error(ErrorEnum::eIntegrity, code, msg);
+
+    case ENOENT:
+        return Error(ErrorEnum::eNotFound, code, msg);
+
+    default:
+        return Error(code, msg);
+    }
 }
 
 Error ReadFile(const String& fileName, Array<uint8_t>& buff)
