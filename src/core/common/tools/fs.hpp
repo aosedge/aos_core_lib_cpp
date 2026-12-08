@@ -450,6 +450,18 @@ Error Rename(const String& oldPath, const String& newPath);
 Error CopyFile(AllocatorItf& allocator, const String& srcPath, const String& dstPath);
 
 /**
+ * Converts errno of a file operation to error.
+ *
+ * EIO and EBADMSG are returned as ErrorEnum::eIntegrity, ENOENT as ErrorEnum::eNotFound, any other errno as is. The
+ * errno is kept as the error code.
+ *
+ * @param code errno.
+ * @param msg error message.
+ * @return Error.
+ */
+Error FileErrnoToError(int32_t code, const char* msg = nullptr);
+
+/**
  * Reads content of the file named by fileName into the buffer.
  *
  * Open and read errors are returned as follows: EIO and EBADMSG as ErrorEnum::eIntegrity, ENOENT as
