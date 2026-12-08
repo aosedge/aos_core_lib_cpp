@@ -5,6 +5,8 @@
  */
 
 #include <fstream>
+#include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -127,6 +129,110 @@ TEST_F(CryptoutilsTest, GetSystemIDFromCertNoMemory)
     StaticString<4> systemID;
 
     EXPECT_TRUE(GetSystemIDFromCert("urn:aos:unit:test-unit", systemID).Is(ErrorEnum::eNoMemory));
+}
+
+namespace {
+
+class CertLoaderStub : public CertLoaderItf {
+public:
+    RetWithError<SharedPtr<x509::CertificateChain>> LoadCertsChainByURL(const String& url) override
+    {
+        mRequestedURL = url;
+
+        if (!mLoadError.IsNone()) {
+            return {nullptr, mLoadError};
+        }
+
+        return {mChain, ErrorEnum::eNone};
+    }
+
+    RetWithError<SharedPtr<PrivateKeyItf>> LoadPrivKeyByURL(const String&) override
+    {
+        return {nullptr, ErrorEnum::eNotSupported};
+    }
+
+    void SetChain(HeapAllocator& allocator, const std::vector<std::vector<std::string>>& subjectURLs)
+    {
+        mChain = MakeShared<x509::CertificateChain>(&allocator);
+
+        for (const auto& urls : subjectURLs) {
+            mChain->EmplaceBack();
+
+            for (const auto& url : urls) {
+                mChain->Back().mSubjectURLs.EmplaceBack(url.c_str());
+            }
+        }
+    }
+
+    SharedPtr<x509::CertificateChain> mChain;
+    Error                             mLoadError;
+    StaticString<cURLLen>             mRequestedURL;
+};
+
+} // namespace
+
+TEST_F(CryptoutilsTest, GetSystemIDFromCertURL)
+{
+    CertLoaderStub loader;
+
+    loader.SetChain(mAllocator, {{"urn:aos:domain:aosedge.io", "urn:aos:unit:test-unit"}, {"urn:aos:unit:other"}});
+
+    StaticString<cIDLen> systemID;
+
+    ASSERT_TRUE(GetSystemIDFromCertURL(loader, "file:///cert.pem", systemID).IsNone());
+    EXPECT_STREQ(systemID.CStr(), "test-unit");
+    EXPECT_STREQ(loader.mRequestedURL.CStr(), "file:///cert.pem");
+}
+
+TEST_F(CryptoutilsTest, GetSystemIDFromCertURLNotFound)
+{
+    CertLoaderStub loader;
+
+    loader.SetChain(mAllocator, {{"urn:aos:domain:aosedge.io"}, {"urn:aos:unit:in-second-cert"}});
+
+    StaticString<cIDLen> systemID {"untouched"};
+
+    EXPECT_TRUE(GetSystemIDFromCertURL(loader, "file:///cert.pem", systemID).Is(ErrorEnum::eNotFound));
+    EXPECT_STREQ(systemID.CStr(), "untouched");
+
+    loader.SetChain(mAllocator, {{}});
+
+    EXPECT_TRUE(GetSystemIDFromCertURL(loader, "file:///cert.pem", systemID).Is(ErrorEnum::eNotFound));
+}
+
+TEST_F(CryptoutilsTest, GetSystemIDFromCertURLEmptyChain)
+{
+    CertLoaderStub loader;
+
+    StaticString<cIDLen> systemID;
+
+    EXPECT_TRUE(GetSystemIDFromCertURL(loader, "file:///cert.pem", systemID).Is(ErrorEnum::eNotFound));
+
+    loader.SetChain(mAllocator, {});
+
+    EXPECT_TRUE(GetSystemIDFromCertURL(loader, "file:///cert.pem", systemID).Is(ErrorEnum::eNotFound));
+}
+
+TEST_F(CryptoutilsTest, GetSystemIDFromCertURLLoadError)
+{
+    CertLoaderStub loader;
+
+    loader.mLoadError = ErrorEnum::eFailed;
+
+    StaticString<cIDLen> systemID;
+
+    EXPECT_TRUE(GetSystemIDFromCertURL(loader, "file:///cert.pem", systemID).Is(ErrorEnum::eFailed));
+}
+
+TEST_F(CryptoutilsTest, GetSystemIDFromCertURLNoMemory)
+{
+    CertLoaderStub loader;
+
+    loader.SetChain(mAllocator, {{"urn:aos:unit:test-unit"}});
+
+    StaticString<4> systemID;
+
+    EXPECT_TRUE(GetSystemIDFromCertURL(loader, "file:///cert.pem", systemID).Is(ErrorEnum::eNoMemory));
 }
 
 TEST_F(CryptoutilsTest, PEMToX509CertsSubjectURLsOverflow)

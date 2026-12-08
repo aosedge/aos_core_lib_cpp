@@ -7,6 +7,7 @@
 #ifndef AOS_AOS_COMMON_CRYPTO_CRYPTOUTILS_HPP_
 #define AOS_AOS_COMMON_CRYPTO_CRYPTOUTILS_HPP_
 
+#include "itf/certloader.hpp"
 #include "itf/hash.hpp"
 #include "itf/x509.hpp"
 
@@ -44,6 +45,16 @@ Error ValidateCACert(const x509::Certificate& cert);
  * @return Error.
  */
 Error GetSystemIDFromCert(const String& uri, String& systemID);
+
+/**
+ * Extracts System ID from the leaf certificate of a certificate chain loaded by URL.
+ *
+ * @param certLoader certificate loader.
+ * @param certURL certificate chain URL.
+ * @param[out] systemID extracted system ID.
+ * @return Error. ErrorEnum::eNotFound is returned if the leaf certificate has no System ID URN.
+ */
+Error GetSystemIDFromCertURL(CertLoaderItf& certLoader, const String& certURL, String& systemID);
 
 } // namespace aos::crypto
 

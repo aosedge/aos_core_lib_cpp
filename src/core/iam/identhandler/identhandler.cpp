@@ -143,7 +143,7 @@ void IdentHandler::OnCertKeyChanged(const CertInfo& info)
     // Called by cert provider under its lock: use the provided cert info instead of calling back into it.
     StaticString<cIDLen> systemID;
 
-    if (auto err = GetSystemIDFromCertURL(info.mCertURL, systemID); !err.IsNone()) {
+    if (auto err = crypto::GetSystemIDFromCertURL(*mCertLoader, info.mCertURL, systemID); !err.IsNone()) {
         LOG_ERR() << "Failed to update System ID from online certificate" << Log::Field(err);
 
         return;
@@ -167,41 +167,7 @@ Error IdentHandler::GetSystemIDFromOnlineCert(String& systemID)
         return AOS_ERROR_WRAP(err);
     }
 
-    return GetSystemIDFromCertURL(certInfo->mCertURL, systemID);
-}
-
-Error IdentHandler::GetSystemIDFromCertURL(const String& certURL, String& systemID)
-{
-    auto [chain, err] = mCertLoader->LoadCertsChainByURL(certURL);
-    if (!err.IsNone()) {
-        return AOS_ERROR_WRAP(err);
-    }
-
-    if (!chain || chain->IsEmpty()) {
-        return AOS_ERROR_WRAP(Error(ErrorEnum::eNotFound, "online certificate chain is empty"));
-    }
-
-    StaticString<cIDLen> foundSystemID;
-    Error                extractErr = ErrorEnum::eNotFound;
-
-    for (const auto& uri : (*chain)[0].mSubjectURLs) {
-        extractErr = crypto::GetSystemIDFromCert(uri, foundSystemID);
-        if (extractErr.IsNone()) {
-            break;
-        }
-    }
-
-    if (!extractErr.IsNone()) {
-        return extractErr;
-    }
-
-    if (auto assignErr = systemID.Assign(foundSystemID); !assignErr.IsNone()) {
-        return AOS_ERROR_WRAP(assignErr);
-    }
-
-    LOG_DBG() << "System ID found in certificate" << Log::Field("systemID", systemID);
-
-    return ErrorEnum::eNone;
+    return crypto::GetSystemIDFromCertURL(*mCertLoader, certInfo->mCertURL, systemID);
 }
 
 } // namespace aos::iam::identhandler
