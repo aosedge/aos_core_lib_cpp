@@ -57,4 +57,11 @@
 #define AOS_CONFIG_CERTMODULE_PKCS11_TEE_LOGIN_TYPE_LEN 8
 #endif
 
+/**
+ * Maximum length of PKCS11 application data object value.
+ */
+#ifndef AOS_CONFIG_CERTMODULE_PKCS11_DATA_LEN
+#define AOS_CONFIG_CERTMODULE_PKCS11_DATA_LEN 64
+#endif
+
 #endif

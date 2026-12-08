@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <algorithm>
 #include <cstdlib>
 
 #include <gmock/gmock.h>
@@ -160,6 +161,69 @@ Error FindAllObjects(test::SoftHSMEnv& pkcs11Env, Array<pkcs11::ObjectHandle>& o
     auto empty = Array<pkcs11::ObjectAttribute>(nullptr, 0);
 
     return session->FindObjects(empty, objects);
+}
+
+Error FindDataObjects(test::SoftHSMEnv& pkcs11Env, Array<pkcs11::ObjectHandle>& objects)
+{
+    Error                             err;
+    SharedPtr<pkcs11::SessionContext> session;
+
+    Tie(session, err) = pkcs11Env.OpenUserSession("", false);
+    if (!err.IsNone()) {
+        return err;
+    }
+
+    CK_OBJECT_CLASS                         dataClass = CKO_DATA;
+    StaticArray<pkcs11::ObjectAttribute, 1> attr;
+
+    attr.EmplaceBack(CKA_CLASS, Array<uint8_t>(reinterpret_cast<uint8_t*>(&dataClass), sizeof(dataClass)));
+
+    return session->FindObjects(attr, objects);
+}
+
+Error FindDataObjects(test::SoftHSMEnv& pkcs11Env, const String& label, Array<pkcs11::ObjectHandle>& objects)
+{
+    Error                             err;
+    SharedPtr<pkcs11::SessionContext> session;
+
+    Tie(session, err) = pkcs11Env.OpenUserSession("", false);
+    if (!err.IsNone()) {
+        return err;
+    }
+
+    CK_OBJECT_CLASS                         dataClass = CKO_DATA;
+    StaticArray<pkcs11::ObjectAttribute, 2> attr;
+
+    attr.EmplaceBack(CKA_CLASS, Array<uint8_t>(reinterpret_cast<uint8_t*>(&dataClass), sizeof(dataClass)));
+    attr.EmplaceBack(CKA_LABEL, label.AsByteArray());
+
+    return session->FindObjects(attr, objects);
+}
+
+// Creates data object the same way as PKCS11Module does, to emulate interrupted operations.
+Error CreateDataObject(test::SoftHSMEnv& pkcs11Env, const String& label, const String& value)
+{
+    Error                             err;
+    SharedPtr<pkcs11::SessionContext> session;
+
+    Tie(session, err) = pkcs11Env.OpenUserSession("", false);
+    if (!err.IsNone()) {
+        return err;
+    }
+
+    CK_OBJECT_CLASS dataClass = CKO_DATA;
+    CK_BBOOL        isTrue    = CK_TRUE;
+
+    StaticArray<pkcs11::ObjectAttribute, 6> templ;
+
+    templ.EmplaceBack(CKA_CLASS, Array<uint8_t>(reinterpret_cast<uint8_t*>(&dataClass), sizeof(dataClass)));
+    templ.EmplaceBack(CKA_TOKEN, Array<uint8_t>(&isTrue, sizeof(isTrue)));
+    templ.EmplaceBack(CKA_PRIVATE, Array<uint8_t>(&isTrue, sizeof(isTrue)));
+    templ.EmplaceBack(CKA_APPLICATION, String("aos").AsByteArray());
+    templ.EmplaceBack(CKA_LABEL, label.AsByteArray());
+    templ.EmplaceBack(CKA_VALUE, value.AsByteArray());
+
+    return session->CreateObject(templ).mError;
 }
 
 class EnvGuard {
@@ -668,6 +732,253 @@ TEST_F(CerthandlerTest, PKCS11ClearWhenNotOwned)
     ASSERT_TRUE(module.Clear().IsNone());
 }
 
+TEST_F(CerthandlerTest, PKCS11DataWhenNotOwned)
+{
+    PKCS11Module     module;
+    StaticString<32> value;
+
+    ASSERT_TRUE(
+        module.Init(mAllocator, "not-owned", GetPKCS11ModuleConfig(), mSOFTHSMEnv.GetManager(), *mCryptoProvider)
+            .IsNone());
+
+    EXPECT_TRUE(module.GetData("nodestate", value).Is(ErrorEnum::eNotFound));
+    EXPECT_TRUE(module.SetData("nodestate", "attached").Is(ErrorEnum::eWrongState));
+    EXPECT_TRUE(module.RemoveData("nodestate").IsNone());
+}
+
+TEST_F(CerthandlerTest, PKCS11Data)
+{
+    PKCS11Module                         module;
+    StaticString<32>                     value;
+    StaticArray<pkcs11::ObjectHandle, 4> handles;
+
+    ASSERT_TRUE(
+        module.Init(mAllocator, "iam", GetPKCS11ModuleConfig(), mSOFTHSMEnv.GetManager(), *mCryptoProvider).IsNone());
+    ASSERT_TRUE(module.SetOwner(cPIN).IsNone());
+
+    EXPECT_TRUE(module.GetData("nodestate", value).Is(ErrorEnum::eNotFound));
+
+    // create
+
+    ASSERT_TRUE(module.SetData("nodestate", "attached").IsNone());
+    ASSERT_TRUE(module.GetData("nodestate", value).IsNone());
+    EXPECT_EQ(value, "attached");
+
+    // replace
+
+    ASSERT_TRUE(module.SetData("nodestate", "paused").IsNone());
+    ASSERT_TRUE(module.GetData("nodestate", value).IsNone());
+    EXPECT_EQ(value, "paused");
+
+    ASSERT_TRUE(FindDataObjects(mSOFTHSMEnv, handles).IsNone());
+    ASSERT_EQ(handles.Size(), 1);
+
+    // check attributes
+
+    {
+        auto [session, err] = mSOFTHSMEnv.OpenUserSession("", false);
+        ASSERT_TRUE(err.IsNone());
+
+        CK_BBOOL                              isToken = CK_FALSE, isPrivate = CK_FALSE;
+        StaticArray<uint8_t, 16>              application, label;
+        StaticArray<pkcs11::AttributeType, 4> types;
+        StaticArray<Array<uint8_t>, 4>        values;
+
+        ASSERT_TRUE(application.Resize(application.MaxSize()).IsNone());
+        ASSERT_TRUE(label.Resize(label.MaxSize()).IsNone());
+
+        types.PushBack(CKA_TOKEN);
+        types.PushBack(CKA_PRIVATE);
+        types.PushBack(CKA_APPLICATION);
+        types.PushBack(CKA_LABEL);
+        values.PushBack(Array<uint8_t>(&isToken, sizeof(isToken)));
+        values.PushBack(Array<uint8_t>(&isPrivate, sizeof(isPrivate)));
+        values.PushBack(application);
+        values.PushBack(label);
+
+        ASSERT_TRUE(session->GetAttributeValues(handles[0], types, values).IsNone());
+
+        EXPECT_EQ(isToken, CK_TRUE);
+        EXPECT_EQ(isPrivate, CK_TRUE);
+        EXPECT_EQ(values[2], String("aos").AsByteArray());
+        EXPECT_EQ(values[3], String("nodestate").AsByteArray());
+    }
+
+    // other label
+
+    EXPECT_TRUE(module.GetData("other", value).Is(ErrorEnum::eNotFound));
+    EXPECT_TRUE(module.RemoveData("other").IsNone());
+
+    // too long value
+
+    StaticString<AOS_CONFIG_CERTMODULE_PKCS11_DATA_LEN + 1> longValue;
+
+    ASSERT_TRUE(longValue.Resize(longValue.MaxSize()).IsNone());
+    EXPECT_TRUE(module.SetData("nodestate", longValue).Is(ErrorEnum::eNoMemory));
+
+    // data objects are not reported as invalid certificates or keys
+
+    StaticArray<StaticString<cURLLen>, 2> invalidCerts, invalidKeys;
+    StaticArray<CertInfo, 2>              validCerts;
+
+    ASSERT_TRUE(module.ValidateKeysCertificates(invalidCerts, invalidKeys, validCerts).IsNone());
+    EXPECT_TRUE(invalidCerts.IsEmpty());
+    EXPECT_TRUE(invalidKeys.IsEmpty());
+
+    // remove
+
+    ASSERT_TRUE(module.RemoveData("nodestate").IsNone());
+    EXPECT_TRUE(module.GetData("nodestate", value).Is(ErrorEnum::eNotFound));
+    EXPECT_TRUE(FindDataObjects(mSOFTHSMEnv, handles).Is(ErrorEnum::eNotFound));
+    EXPECT_TRUE(module.RemoveData("nodestate").IsNone());
+}
+
+TEST_F(CerthandlerTest, PKCS11DataInterruptedBeforeOldObjectDestroyed)
+{
+    PKCS11Module                         module;
+    StaticString<32>                     value;
+    StaticArray<pkcs11::ObjectHandle, 4> handles;
+
+    ASSERT_TRUE(
+        module.Init(mAllocator, "iam", GetPKCS11ModuleConfig(), mSOFTHSMEnv.GetManager(), *mCryptoProvider).IsNone());
+    ASSERT_TRUE(module.SetOwner(cPIN).IsNone());
+
+    ASSERT_TRUE(module.SetData("nodestate", "attached").IsNone());
+
+    // new object is created, but the old one is not destroyed yet
+    ASSERT_TRUE(CreateDataObject(mSOFTHSMEnv, "nodestate.new", "paused").IsNone());
+
+    ASSERT_TRUE(module.GetData("nodestate", value).IsNone());
+    EXPECT_EQ(value, "attached");
+
+    ASSERT_TRUE(FindDataObjects(mSOFTHSMEnv, handles).IsNone());
+    EXPECT_EQ(handles.Size(), 2);
+
+    // the next SetData removes the stale temporary object
+    ASSERT_TRUE(module.SetData("nodestate", "provisioned").IsNone());
+    ASSERT_TRUE(module.GetData("nodestate", value).IsNone());
+    EXPECT_EQ(value, "provisioned");
+
+    ASSERT_TRUE(FindDataObjects(mSOFTHSMEnv, handles).IsNone());
+    EXPECT_EQ(handles.Size(), 1);
+
+    ASSERT_TRUE(FindDataObjects(mSOFTHSMEnv, "nodestate", handles).IsNone());
+    EXPECT_EQ(handles.Size(), 1);
+}
+
+TEST_F(CerthandlerTest, PKCS11DataInterruptedAfterOldObjectDestroyed)
+{
+    PKCS11Module                         module;
+    StaticString<32>                     value;
+    StaticArray<pkcs11::ObjectHandle, 4> handles;
+
+    ASSERT_TRUE(
+        module.Init(mAllocator, "iam", GetPKCS11ModuleConfig(), mSOFTHSMEnv.GetManager(), *mCryptoProvider).IsNone());
+    ASSERT_TRUE(module.SetOwner(cPIN).IsNone());
+
+    // log in
+    ASSERT_TRUE(module.GetData("nodestate", value).Is(ErrorEnum::eNotFound));
+
+    // old object is destroyed, but the new one is not relabeled yet
+    ASSERT_TRUE(CreateDataObject(mSOFTHSMEnv, "nodestate.new", "paused").IsNone());
+
+    ASSERT_TRUE(module.GetData("nodestate", value).IsNone());
+    EXPECT_EQ(value, "paused");
+
+    // the temporary object is adopted
+    ASSERT_TRUE(FindDataObjects(mSOFTHSMEnv, handles).IsNone());
+    EXPECT_EQ(handles.Size(), 1);
+
+    ASSERT_TRUE(FindDataObjects(mSOFTHSMEnv, "nodestate", handles).IsNone());
+    EXPECT_EQ(handles.Size(), 1);
+
+    ASSERT_TRUE(module.GetData("nodestate", value).IsNone());
+    EXPECT_EQ(value, "paused");
+}
+
+TEST_F(CerthandlerTest, PKCS11DataRemoveRemovesTemporaryObject)
+{
+    PKCS11Module                         module;
+    StaticString<32>                     value;
+    StaticArray<pkcs11::ObjectHandle, 4> handles;
+
+    ASSERT_TRUE(
+        module.Init(mAllocator, "iam", GetPKCS11ModuleConfig(), mSOFTHSMEnv.GetManager(), *mCryptoProvider).IsNone());
+    ASSERT_TRUE(module.SetOwner(cPIN).IsNone());
+
+    ASSERT_TRUE(module.SetData("nodestate", "attached").IsNone());
+    ASSERT_TRUE(CreateDataObject(mSOFTHSMEnv, "nodestate.new", "paused").IsNone());
+
+    ASSERT_TRUE(module.RemoveData("nodestate").IsNone());
+
+    EXPECT_TRUE(module.GetData("nodestate", value).Is(ErrorEnum::eNotFound));
+    EXPECT_TRUE(FindDataObjects(mSOFTHSMEnv, handles).Is(ErrorEnum::eNotFound));
+}
+
+TEST_F(CerthandlerTest, PKCS11DataFailsOnTooLongLabel)
+{
+    PKCS11Module     module;
+    StaticString<32> value;
+
+    ASSERT_TRUE(
+        module.Init(mAllocator, "iam", GetPKCS11ModuleConfig(), mSOFTHSMEnv.GetManager(), *mCryptoProvider).IsNone());
+    ASSERT_TRUE(module.SetOwner(cPIN).IsNone());
+
+    StaticString<pkcs11::cLabelLen> longLabel;
+
+    ASSERT_TRUE(longLabel.Resize(longLabel.MaxSize()).IsNone());
+    std::fill(longLabel.begin(), longLabel.end(), 'a');
+
+    EXPECT_TRUE(module.SetData(longLabel, "attached").Is(ErrorEnum::eNoMemory));
+    EXPECT_TRUE(module.GetData(longLabel, value).Is(ErrorEnum::eNoMemory));
+    EXPECT_TRUE(module.RemoveData(longLabel).Is(ErrorEnum::eNoMemory));
+}
+
+TEST_F(CerthandlerTest, PKCS11DataIsRemovedByClearAndSetOwner)
+{
+    PKCS11Module                         module;
+    StaticString<32>                     value;
+    StaticArray<pkcs11::ObjectHandle, 4> handles;
+
+    ASSERT_TRUE(
+        module.Init(mAllocator, "iam", GetPKCS11ModuleConfig(), mSOFTHSMEnv.GetManager(), *mCryptoProvider).IsNone());
+    ASSERT_TRUE(module.SetOwner(cPIN).IsNone());
+
+    ASSERT_TRUE(module.SetData("nodestate", "attached").IsNone());
+    ASSERT_TRUE(module.CreateKey(cPIN, crypto::KeyTypeEnum::eECDSA).mError.IsNone());
+
+    // data object has no CKA_ID, Clear shall not fail on it
+    ASSERT_TRUE(module.Clear().IsNone());
+
+    EXPECT_TRUE(module.GetData("nodestate", value).Is(ErrorEnum::eNotFound));
+    EXPECT_TRUE(FindAllObjects(mSOFTHSMEnv, handles).Is(ErrorEnum::eNotFound));
+
+    ASSERT_TRUE(module.SetData("nodestate", "attached").IsNone());
+    ASSERT_TRUE(module.SetOwner(cPIN).IsNone());
+
+    EXPECT_TRUE(module.GetData("nodestate", value).Is(ErrorEnum::eNotFound));
+}
+
+TEST_F(CerthandlerTest, HSMData)
+{
+    StaticString<32> value;
+
+    RegisterPKCS11Module("iam");
+
+    EXPECT_TRUE(mCertHandler->GetHSMData("iam", "nodestate", value).Is(ErrorEnum::eNotFound));
+    EXPECT_TRUE(mCertHandler->SetHSMData("iam", "nodestate", "attached").Is(ErrorEnum::eWrongState));
+    EXPECT_TRUE(mCertHandler->RemoveHSMData("iam", "nodestate").IsNone());
+
+    ASSERT_TRUE(mCertHandler->SetOwner("iam", cPIN).IsNone());
+
+    ASSERT_TRUE(mCertHandler->SetHSMData("iam", "nodestate", "attached").IsNone());
+    ASSERT_TRUE(mCertHandler->GetHSMData("iam", "nodestate", value).IsNone());
+    EXPECT_EQ(value, "attached");
+
+    ASSERT_TRUE(mCertHandler->RemoveHSMData("iam", "nodestate").IsNone());
+    EXPECT_TRUE(mCertHandler->GetHSMData("iam", "nodestate", value).Is(ErrorEnum::eNotFound));
+}
+
 TEST_F(CerthandlerTest, ApplyCertificate)
 {
     RegisterPKCS11Module("iam");
@@ -1090,6 +1401,12 @@ TEST_F(CerthandlerTest, UnknownStorageID)
     EXPECT_TRUE(mCertHandler->UnsubscribeListener(certListener).Is(ErrorEnum::eNotFound));
     EXPECT_TRUE(mCertHandler->CreateSelfSignedCert(cUnknown, cPIN).Is(ErrorEnum::eNotFound));
     EXPECT_TRUE(mCertHandler->GetModuleConfig(cUnknown).mError.Is(ErrorEnum::eNotFound));
+
+    StaticString<32> value;
+
+    EXPECT_TRUE(mCertHandler->GetHSMData(cUnknown, "nodestate", value).Is(ErrorEnum::eNotFound));
+    EXPECT_TRUE(mCertHandler->SetHSMData(cUnknown, "nodestate", "attached").Is(ErrorEnum::eNotFound));
+    EXPECT_TRUE(mCertHandler->RemoveHSMData(cUnknown, "nodestate").Is(ErrorEnum::eNotFound));
 }
 
 TEST_F(CerthandlerTest, GetStorageIDsNoMemory)

@@ -14,6 +14,7 @@
 
 #include "certmodule.hpp"
 #include "itf/certhandler.hpp"
+#include "itf/hsmdatastorage.hpp"
 
 namespace aos::iam::certhandler {
 
@@ -24,7 +25,7 @@ namespace aos::iam::certhandler {
 /**
  * Handles keys and certificates.
  */
-class CertHandler : public CertHandlerItf, private NonCopyable {
+class CertHandler : public CertHandlerItf, public HSMDataStorageItf, private NonCopyable {
 public:
     /**
      * Creates a new object instance.
@@ -158,6 +159,35 @@ public:
      * @returns Error.
      */
     Error UnsubscribeListener(iamclient::CertKeyListenerItf& certListener) override;
+
+    /**
+     * Returns the value of the application data object.
+     *
+     * @param storageID certificate storage ID.
+     * @param label data object label.
+     * @param[out] value data object value.
+     * @return Error.
+     */
+    Error GetHSMData(const String& storageID, const String& label, String& value) override;
+
+    /**
+     * Stores the application data object.
+     *
+     * @param storageID certificate storage ID.
+     * @param label data object label.
+     * @param value data object value.
+     * @return Error.
+     */
+    Error SetHSMData(const String& storageID, const String& label, const String& value) override;
+
+    /**
+     * Removes the application data object.
+     *
+     * @param storageID certificate storage ID.
+     * @param label data object label.
+     * @return Error.
+     */
+    Error RemoveHSMData(const String& storageID, const String& label) override;
 
     /**
      * Destroys certificate handler object instance.

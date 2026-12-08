@@ -166,26 +166,27 @@ Error PKCS11Module::Clear()
         return AOS_ERROR_WRAP(err);
     }
 
-    // certs, privKeys, pubKeys
-    auto objects = MakeUnique<StaticArray<SearchObject, cCertsPerModule * 3>>(mAllocator);
+    // certs, privKeys, pubKeys and data objects
+    auto objects = MakeUnique<StaticArray<pkcs11::ObjectHandle, cCertsPerModule * 3>>(mAllocator);
     if (!objects) {
         return AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
     }
 
-    auto filter = MakeUnique<SearchObject>(mAllocator);
-    if (!filter) {
-        return AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
-    }
+    // Only handles are needed: FindObject can't be used here as data objects have no CKA_ID attribute.
+    CK_BBOOL                                token = CK_TRUE;
+    StaticArray<pkcs11::ObjectAttribute, 1> templ;
 
-    err = FindObject(*session, *filter, *objects);
+    (void)templ.EmplaceBack(CKA_TOKEN, Array<uint8_t>(&token, sizeof(token)));
+
+    err = session->FindObjects(templ, *objects);
     if (err.IsNone()) {
-        for (const auto& object : *objects) {
-            LOG_DBG() << "Destroy object: " << static_cast<int32_t>(object.mHandle);
+        for (const auto object : *objects) {
+            LOG_DBG() << "Destroy object: " << static_cast<int32_t>(object);
 
-            auto destroyErr = session->DestroyObject(object.mHandle);
+            auto destroyErr = session->DestroyObject(object);
             if (!destroyErr.IsNone()) {
                 err = AOS_ERROR_WRAP(destroyErr);
-                LOG_ERR() << "Can't delete object: handle=" << static_cast<int32_t>(object.mHandle);
+                LOG_ERR() << "Can't delete object: handle=" << static_cast<int32_t>(object);
             }
         }
     }
@@ -519,6 +520,156 @@ Error PKCS11Module::ValidateRootCertificates(Array<CertInfo>& validCerts)
     return GetValidRootInfo(*session, certificates, validCerts);
 }
 
+Error PKCS11Module::GetData(const String& label, String& value)
+{
+    Error     err;
+    bool      isOwned = false;
+    DataLabel tempLabel;
+
+    LOG_DBG() << "Get data" << Log::Field("storageID", mStorageID) << Log::Field("label", label);
+
+    if (err = GetTempDataLabel(label, tempLabel); !err.IsNone()) {
+        return err;
+    }
+
+    Tie(isOwned, err) = IsOwned();
+    if (!err.IsNone()) {
+        return err;
+    }
+
+    if (!isOwned) {
+        return AOS_ERROR_WRAP(Error(ErrorEnum::eNotFound, "token is not initialized"));
+    }
+
+    SharedPtr<pkcs11::SessionContext> session;
+
+    Tie(session, err) = CreateSession(true, mUserPIN);
+    if (!err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    DataObjects objects;
+
+    if (err = FindDataObjects(*session, label, objects); !err.IsNone()) {
+        return err;
+    }
+
+    if (objects.Size() > 1) {
+        return AOS_ERROR_WRAP(Error(ErrorEnum::eFailed, "duplicate data objects"));
+    }
+
+    if (objects.IsEmpty()) {
+        // SetData was interrupted after the old object was destroyed: adopt the new object.
+        if (err = FindDataObjects(*session, tempLabel, objects); !err.IsNone()) {
+            return err;
+        }
+
+        if (objects.IsEmpty()) {
+            return AOS_ERROR_WRAP(ErrorEnum::eNotFound);
+        }
+
+        if (objects.Size() > 1) {
+            return AOS_ERROR_WRAP(Error(ErrorEnum::eFailed, "duplicate data objects"));
+        }
+
+        LOG_WRN() << "Adopt temporary data object" << Log::Field("storageID", mStorageID) << Log::Field("label", label);
+
+        if (err = SetDataLabel(*session, objects[0], label); !err.IsNone()) {
+            return err;
+        }
+    }
+
+    return ReadDataValue(*session, objects[0], value);
+}
+
+Error PKCS11Module::SetData(const String& label, const String& value)
+{
+    Error     err;
+    bool      isOwned = false;
+    DataLabel tempLabel;
+
+    LOG_DBG() << "Set data" << Log::Field("storageID", mStorageID) << Log::Field("label", label);
+
+    if (value.Size() > cDataLen) {
+        return AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
+    }
+
+    if (err = GetTempDataLabel(label, tempLabel); !err.IsNone()) {
+        return err;
+    }
+
+    Tie(isOwned, err) = IsOwned();
+    if (!err.IsNone()) {
+        return err;
+    }
+
+    if (!isOwned) {
+        return AOS_ERROR_WRAP(Error(ErrorEnum::eWrongState, "token is not initialized"));
+    }
+
+    SharedPtr<pkcs11::SessionContext> session;
+
+    Tie(session, err) = CreateSession(true, mUserPIN);
+    if (!err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    // PKCS#11 allows a token to reject changing CKA_VALUE of a data object (SoftHSM returns CKR_ATTRIBUTE_READ_ONLY),
+    // so the value is replaced by create/destroy/relabel, which keeps either the old or the new value if the
+    // operation is interrupted.
+    if (err = DestroyDataObjects(*session, tempLabel); !err.IsNone()) {
+        return err;
+    }
+
+    pkcs11::ObjectHandle newObject {};
+
+    Tie(newObject, err) = CreateDataObject(*session, tempLabel, value);
+    if (!err.IsNone()) {
+        return err;
+    }
+
+    if (err = DestroyDataObjects(*session, label); !err.IsNone()) {
+        return err;
+    }
+
+    return SetDataLabel(*session, newObject, label);
+}
+
+Error PKCS11Module::RemoveData(const String& label)
+{
+    Error     err;
+    bool      isOwned = false;
+    DataLabel tempLabel;
+
+    LOG_DBG() << "Remove data" << Log::Field("storageID", mStorageID) << Log::Field("label", label);
+
+    if (err = GetTempDataLabel(label, tempLabel); !err.IsNone()) {
+        return err;
+    }
+
+    Tie(isOwned, err) = IsOwned();
+    if (!err.IsNone()) {
+        return err;
+    }
+
+    if (!isOwned) {
+        return ErrorEnum::eNone;
+    }
+
+    SharedPtr<pkcs11::SessionContext> session;
+
+    Tie(session, err) = CreateSession(true, mUserPIN);
+    if (!err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    if (err = DestroyDataObjects(*session, label); !err.IsNone()) {
+        return err;
+    }
+
+    return DestroyDataObjects(*session, tempLabel);
+}
+
 /***********************************************************************************************************************
  * Private
  **********************************************************************************************************************/
@@ -840,6 +991,122 @@ Error PKCS11Module::FindObject(
         if (!err.IsNone()) {
             return AOS_ERROR_WRAP(err);
         }
+    }
+
+    return ErrorEnum::eNone;
+}
+
+Error PKCS11Module::FindDataObjects(const pkcs11::SessionContext& session, const String& label, DataObjects& dst) const
+{
+    pkcs11::ObjectClass dataClass = CKO_DATA;
+    CK_BBOOL            token     = CK_TRUE;
+    const String        application(cDataApplication);
+
+    StaticArray<pkcs11::ObjectAttribute, 4> templ;
+
+    (void)templ.EmplaceBack(CKA_CLASS, Array<uint8_t>(reinterpret_cast<uint8_t*>(&dataClass), sizeof(dataClass)));
+    (void)templ.EmplaceBack(CKA_TOKEN, Array<uint8_t>(&token, sizeof(token)));
+    (void)templ.EmplaceBack(CKA_APPLICATION, application.AsByteArray());
+    (void)templ.EmplaceBack(CKA_LABEL, label.AsByteArray());
+
+    if (auto err = session.FindObjects(templ, dst); !err.IsNone() && !err.Is(ErrorEnum::eNotFound)) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    return ErrorEnum::eNone;
+}
+
+Error PKCS11Module::GetTempDataLabel(const String& label, String& tempLabel) const
+{
+    if (auto err = tempLabel.Assign(label); !err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    const String suffix(cTempDataLabelSuffix);
+
+    if (auto err = tempLabel.Insert(tempLabel.end(), suffix.begin(), suffix.end()); !err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    return ErrorEnum::eNone;
+}
+
+RetWithError<pkcs11::ObjectHandle> PKCS11Module::CreateDataObject(
+    pkcs11::SessionContext& session, const String& label, const String& value) const
+{
+    pkcs11::ObjectClass dataClass = CKO_DATA;
+    CK_BBOOL            isTrue    = CK_TRUE;
+    const String        application(cDataApplication);
+
+    StaticArray<pkcs11::ObjectAttribute, 6> templ;
+
+    (void)templ.EmplaceBack(CKA_CLASS, Array<uint8_t>(reinterpret_cast<uint8_t*>(&dataClass), sizeof(dataClass)));
+    (void)templ.EmplaceBack(CKA_TOKEN, Array<uint8_t>(&isTrue, sizeof(isTrue)));
+    (void)templ.EmplaceBack(CKA_PRIVATE, Array<uint8_t>(&isTrue, sizeof(isTrue)));
+    (void)templ.EmplaceBack(CKA_APPLICATION, application.AsByteArray());
+    (void)templ.EmplaceBack(CKA_LABEL, label.AsByteArray());
+    (void)templ.EmplaceBack(CKA_VALUE, value.AsByteArray());
+
+    auto [object, err] = session.CreateObject(templ);
+    if (!err.IsNone()) {
+        return {object, AOS_ERROR_WRAP(err)};
+    }
+
+    return object;
+}
+
+Error PKCS11Module::DestroyDataObjects(pkcs11::SessionContext& session, const String& label) const
+{
+    DataObjects objects;
+
+    if (auto err = FindDataObjects(session, label, objects); !err.IsNone()) {
+        return err;
+    }
+
+    for (const auto object : objects) {
+        if (auto err = session.DestroyObject(object); !err.IsNone()) {
+            return AOS_ERROR_WRAP(err);
+        }
+    }
+
+    return ErrorEnum::eNone;
+}
+
+Error PKCS11Module::SetDataLabel(
+    pkcs11::SessionContext& session, pkcs11::ObjectHandle object, const String& label) const
+{
+    StaticArray<pkcs11::ObjectAttribute, 1> attributes;
+
+    (void)attributes.EmplaceBack(CKA_LABEL, label.AsByteArray());
+
+    if (auto err = session.SetAttributeValues(object, attributes); !err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    return ErrorEnum::eNone;
+}
+
+Error PKCS11Module::ReadDataValue(
+    const pkcs11::SessionContext& session, pkcs11::ObjectHandle object, String& value) const
+{
+    StaticArray<uint8_t, cDataLen>        buffer;
+    StaticArray<pkcs11::AttributeType, 1> types;
+    StaticArray<Array<uint8_t>, 1>        values;
+
+    (void)buffer.Resize(buffer.MaxSize());
+    (void)types.PushBack(CKA_VALUE);
+    (void)values.PushBack(buffer);
+
+    if (auto err = session.GetAttributeValues(object, types, values); !err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    const auto* data = reinterpret_cast<const char*>(values[0].Get());
+
+    value.Clear();
+
+    if (auto err = value.Insert(value.begin(), data, data + values[0].Size()); !err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
     }
 
     return ErrorEnum::eNone;

@@ -20,7 +20,7 @@ set(SOURCES certhandler.cpp certmodule.cpp)
 # Headers
 # ######################################################################################################################
 
-set(HEADERS itf/certhandler.hpp itf/hsm.hpp itf/storage.hpp certhandler.hpp certmodule.hpp)
+set(HEADERS itf/certhandler.hpp itf/hsm.hpp itf/hsmdatastorage.hpp itf/storage.hpp certhandler.hpp certmodule.hpp)
 
 # ######################################################################################################################
 # Libraries

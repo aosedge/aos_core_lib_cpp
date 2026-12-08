@@ -206,6 +206,48 @@ Error CertHandler::UnsubscribeListener(iamclient::CertKeyListenerItf& certListen
     return ErrorEnum::eNone;
 }
 
+Error CertHandler::GetHSMData(const String& storageID, const String& label, String& value)
+{
+    LockGuard lock {mMutex};
+
+    LOG_DBG() << "Get HSM data" << Log::Field("storageID", storageID) << Log::Field("label", label);
+
+    auto* certModule = FindModule(storageID);
+    if (certModule == nullptr) {
+        return AOS_ERROR_WRAP(ErrorEnum::eNotFound);
+    }
+
+    return certModule->GetData(label, value);
+}
+
+Error CertHandler::SetHSMData(const String& storageID, const String& label, const String& value)
+{
+    LockGuard lock {mMutex};
+
+    LOG_DBG() << "Set HSM data" << Log::Field("storageID", storageID) << Log::Field("label", label);
+
+    auto* certModule = FindModule(storageID);
+    if (certModule == nullptr) {
+        return AOS_ERROR_WRAP(ErrorEnum::eNotFound);
+    }
+
+    return certModule->SetData(label, value);
+}
+
+Error CertHandler::RemoveHSMData(const String& storageID, const String& label)
+{
+    LockGuard lock {mMutex};
+
+    LOG_DBG() << "Remove HSM data" << Log::Field("storageID", storageID) << Log::Field("label", label);
+
+    auto* certModule = FindModule(storageID);
+    if (certModule == nullptr) {
+        return AOS_ERROR_WRAP(ErrorEnum::eNotFound);
+    }
+
+    return certModule->RemoveData(label);
+}
+
 Error CertHandler::UpdateRootCerts(const Array<StaticString<crypto::cCertPEMLen>>& pemCerts, Array<CertInfo>& infos)
 {
     LockGuard lock {mMutex};
