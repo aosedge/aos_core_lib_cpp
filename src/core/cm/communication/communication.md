@@ -28,8 +28,7 @@ It requires the following interfaces:
   from cloud;
 * [aos::common::iamclient::CurrentNodeInfoProviderItf](../../common/iamclient/itf/currentnodeinfoprovider.hpp) -
   determines main node ID;
-* [aos::common::iamclient::CertHandlerItf](../../common/iamclient/itf/certhandler.hpp) - renews nodes certificates;
-* [aos::common::iamclient::ProvisioningItf](../../common/iamclient/itf/provisioning.hpp) - performs node provisioning.
+* [aos::common::iamclient::CertHandlerItf](../../common/iamclient/itf/certhandler.hpp) - renews nodes certificates.
 
 ```mermaid
 classDiagram
@@ -102,10 +101,6 @@ classDiagram
         <<interface>>
     }
 
-    class ProvisioningItf ["aos::common::iamclient::ProvisioningItf"] {
-        <<interface>>
-    }
-
 
     Communication ..|> CloudConnectionItf
     Communication ..|> AlertsSenderItf
@@ -124,5 +119,4 @@ classDiagram
     Communication ..> RootCertsItf
     Communication ..> CurrentNodeInfoProviderItf
     Communication ..> CertHandlerItf
-    Communication ..> ProvisioningItf
 ```

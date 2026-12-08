@@ -11,5 +11,4 @@ It defines the following interfaces:
 * [aos::iamclient::NodeHandlerItf](itf/nodehandler.hpp) - handles nodes states (pause, resume);
 * [aos::iamclient::NodeInfoProviderItf](itf/nodeinfoprovider.hpp) - provides nodes info;
 * [aos::iamclient::PermHandlerItf](itf/permhandler.hpp) - registers/unregisters service instances permissions;
-* [aos::iamclient::PermProviderItf](itf/permprovider.hpp) - provides service instances permissions;
-* [aos::iamclient::ProvisioningItf](itf/provisioning.hpp) - performs new node provisioning.
+* [aos::iamclient::PermProviderItf](itf/permprovider.hpp) - provides service instances permissions.

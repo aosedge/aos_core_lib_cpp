@@ -11,7 +11,6 @@
 #include <core/common/iamclient/itf/certprovider.hpp>
 #include <core/common/iamclient/itf/nodehandler.hpp>
 #include <core/common/iamclient/itf/nodeinfoprovider.hpp>
-#include <core/common/iamclient/itf/provisioning.hpp>
 
 namespace aos::cm::iamclient {
 
@@ -25,8 +24,7 @@ namespace aos::cm::iamclient {
 class IAMClientItf : public aos::iamclient::CertHandlerItf,
                      public aos::iamclient::CertProviderItf,
                      public aos::iamclient::NodeHandlerItf,
-                     public aos::iamclient::NodeInfoProviderItf,
-                     public aos::iamclient::ProvisioningItf {
+                     public aos::iamclient::NodeInfoProviderItf {
 public:
     /**
      * Destructor.

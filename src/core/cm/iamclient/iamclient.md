@@ -9,8 +9,7 @@ It implements the following interfaces:
 * [aos::iamclient::CertProviderItf](../../common/iamclient/itf/certprovider.hpp) -
   provides info about current keys and certificates;
 * [aos::iamclient::NodeHandlerItf](../../common/iamclient/itf/nodehandler.hpp) - handles nodes states (pause, resume);
-* [aos::iamclient::NodeInfoProviderItf](../../common/iamclient/itf/nodeinfoprovider.hpp) - provides nodes info;
-* [aos::iamclient::ProvisioningItf](../../common/iamclient/itf/provisioning.hpp) - performs node provisioning.
+* [aos::iamclient::NodeInfoProviderItf](../../common/iamclient/itf/nodeinfoprovider.hpp) - provides nodes info.
 
 ```mermaid
 classDiagram
@@ -33,13 +32,8 @@ classDiagram
         <<interface>>
     }
 
-    class ProvisioningItf ["aos::iamclient::ProvisioningItf"] {
-        <<interface>>
-    }
-
     IAMClient ..|> CertHandlerItf
     IAMClient ..|> CertProviderItf
     IAMClient ..|> NodeHandlerItf
     IAMClient ..|> NodeInfoProviderItf
-    IAMClient ..|> ProvisioningItf
 ```
