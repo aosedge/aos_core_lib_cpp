@@ -31,24 +31,6 @@ public:
     virtual Error GetCertKeyStorageIDs(const String& nodeID, Array<StaticString<cStorageIDLen>>& storageIDs) const = 0;
 
     /**
-     * Starts node provisioning.
-     *
-     * @param nodeID node ID.
-     * @param password password.
-     * @returns Error.
-     */
-    virtual Error StartProvisioning(const String& nodeID, const String& password) = 0;
-
-    /**
-     * Finishes node provisioning.
-     *
-     * @param nodeID node ID.
-     * @param password password.
-     * @returns Error.
-     */
-    virtual Error FinishProvisioning(const String& nodeID, const String& password) = 0;
-
-    /**
      * Deprovisions node.
      *
      * @param nodeID node ID.
