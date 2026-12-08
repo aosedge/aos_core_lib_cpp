@@ -163,21 +163,52 @@ public:
      */
     Error ValidateRootCertificates(Array<CertInfo>& validCerts) override;
 
+    /**
+     * Returns the value of the application data object stored in the module token.
+     *
+     * @param label data object label.
+     * @param[out] value data object value.
+     * @return Error.
+     */
+    Error GetData(const String& label, String& value) override;
+
+    /**
+     * Stores the application data object in the module token: creates a new object and replaces the existing one.
+     *
+     * @param label data object label.
+     * @param value data object value.
+     * @return Error.
+     */
+    Error SetData(const String& label, const String& value) override;
+
+    /**
+     * Removes the application data object from the module token.
+     *
+     * @param label data object label.
+     * @return Error.
+     */
+    Error RemoveData(const String& label) override;
+
 private:
     static constexpr auto cEnvLoginType    = "CKTEEC_LOGIN_TYPE";
     static constexpr auto cTeeClientUUIDNs = "58ac9ca0-2086-4683-a1b8-ec4bc08e01b6";
 
-    static constexpr auto cDefaultTokenLabel = "aos";
-    static constexpr auto cTeeLoginTypeLen   = AOS_CONFIG_CERTMODULE_PKCS11_TEE_LOGIN_TYPE_LEN;
-    static constexpr auto cRSAKeyLength      = 2048;
-    static constexpr auto cECSDACurveID      = pkcs11::EllipticCurve::eP384;
-    static constexpr auto cPKCS11Scheme      = "pkcs11";
+    static constexpr auto cDefaultTokenLabel   = "aos";
+    static constexpr auto cTeeLoginTypeLen     = AOS_CONFIG_CERTMODULE_PKCS11_TEE_LOGIN_TYPE_LEN;
+    static constexpr auto cDataLen             = AOS_CONFIG_CERTMODULE_PKCS11_DATA_LEN;
+    static constexpr auto cDataApplication     = "aos";
+    static constexpr auto cTempDataLabelSuffix = ".new";
+    static constexpr auto cRSAKeyLength        = 2048;
+    static constexpr auto cECSDACurveID        = pkcs11::EllipticCurve::eP384;
+    static constexpr auto cPKCS11Scheme        = "pkcs11";
 
     static constexpr auto cLoginTypePublic = "public";
     static constexpr auto cLoginTypeUser   = "user";
     static constexpr auto cLoginTypeGroup  = "group";
 
-    using DERCert = StaticArray<uint8_t, crypto::cCertDERSize>;
+    using DERCert     = StaticArray<uint8_t, crypto::cCertDERSize>;
+    using DataObjects = StaticArray<pkcs11::ObjectHandle, cCertsPerModule>;
+    using DataLabel   = StaticString<pkcs11::cLabelLen>;
 
     struct PendingKey {
         uuid::UUID         mUUID;
@@ -206,6 +237,13 @@ private:
     void                                            CloseSession();
 
     Error FindObject(const pkcs11::SessionContext& session, const SearchObject& filter, Array<SearchObject>& dst) const;
+    Error FindDataObjects(const pkcs11::SessionContext& session, const String& label, DataObjects& dst) const;
+    Error GetTempDataLabel(const String& label, String& tempLabel) const;
+    RetWithError<pkcs11::ObjectHandle> CreateDataObject(
+        pkcs11::SessionContext& session, const String& label, const String& value) const;
+    Error DestroyDataObjects(pkcs11::SessionContext& session, const String& label) const;
+    Error SetDataLabel(pkcs11::SessionContext& session, pkcs11::ObjectHandle object, const String& label) const;
+    Error ReadDataValue(const pkcs11::SessionContext& session, pkcs11::ObjectHandle object, String& value) const;
 
     Error TokenMemInfo() const;
 

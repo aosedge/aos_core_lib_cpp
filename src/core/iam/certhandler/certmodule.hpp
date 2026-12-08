@@ -132,6 +132,32 @@ public:
      */
     ModuleConfig GetModuleConfig() const { return mModuleConfig; }
 
+    /**
+     * Returns the value of the application data object stored in the module HSM.
+     *
+     * @param label data object label.
+     * @param[out] value data object value.
+     * @return Error.
+     */
+    Error GetData(const String& label, String& value);
+
+    /**
+     * Stores the application data object in the module HSM.
+     *
+     * @param label data object label.
+     * @param value data object value.
+     * @return Error.
+     */
+    Error SetData(const String& label, const String& value);
+
+    /**
+     * Removes the application data object from the module HSM.
+     *
+     * @param label data object label.
+     * @return Error.
+     */
+    Error RemoveData(const String& label);
+
 private:
     static constexpr auto cDNStringLen               = AOS_CONFIG_CERTHANDLER_DN_STRING_LEN;
     static constexpr auto cValidSelfSignedCertPeriod = Years(100);

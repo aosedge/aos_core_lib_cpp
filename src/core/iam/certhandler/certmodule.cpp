@@ -127,6 +127,33 @@ Error CertModule::Clear()
     return ErrorEnum::eNone;
 }
 
+Error CertModule::GetData(const String& label, String& value)
+{
+    if (auto err = mHSM->GetData(label, value); !err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    return ErrorEnum::eNone;
+}
+
+Error CertModule::SetData(const String& label, const String& value)
+{
+    if (auto err = mHSM->SetData(label, value); !err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    return ErrorEnum::eNone;
+}
+
+Error CertModule::RemoveData(const String& label)
+{
+    if (auto err = mHSM->RemoveData(label); !err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    return ErrorEnum::eNone;
+}
+
 RetWithError<SharedPtr<crypto::PrivateKeyItf>> CertModule::CreateKey(const String& password)
 {
     if (mModuleConfig.mCertType == CertModuleTypeEnum::eRootCerts) {
