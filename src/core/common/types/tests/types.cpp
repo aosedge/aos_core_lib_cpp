@@ -382,7 +382,7 @@ TEST(CommonTest, StructsCompare)
 
     DesiredNodeStateInfo desiredState;
     desiredState.mNodeID = "node";
-    desiredState.mState  = DesiredNodeStateEnum::eProvisioned;
+    desiredState.mState  = DesiredNodeStateEnum::eAttached;
 
     CheckCompare<DesiredNodeStateInfo>(desiredState,
         {[](DesiredNodeStateInfo& d) { d.mNodeID = "other"; },

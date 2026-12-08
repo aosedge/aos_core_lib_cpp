@@ -83,7 +83,9 @@ bool NodeInfoCache::IsConnected() const
         return false;
     }
 
-    if (!mHasSMComponent || mNodeInfo->mState == NodeStateEnum::eUnprovisioned) {
+    // Nodes in these states don't run services, so SM info is not awaited.
+    if (!mHasSMComponent || mNodeInfo->mState == NodeStateEnum::eUnprovisioned
+        || mNodeInfo->mState == NodeStateEnum::eProvisioned) {
         return true;
     }
 

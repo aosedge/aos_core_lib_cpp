@@ -20,14 +20,14 @@ namespace aos {
 class DesiredNodeStateType {
 public:
     enum class Enum {
-        eProvisioned,
+        eAttached,
         ePaused,
     };
 
     static Array<const char* const> GetStrings()
     {
         static const char* const sStrings[] = {
-            "provisioned",
+            "attached",
             "paused",
         };
 
