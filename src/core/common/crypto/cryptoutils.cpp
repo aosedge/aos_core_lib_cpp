@@ -246,4 +246,36 @@ Error GetSystemIDFromCert(const String& uri, String& systemID)
     return ErrorEnum::eNone;
 }
 
+Error GetSystemIDFromCertURL(CertLoaderItf& certLoader, const String& certURL, String& systemID)
+{
+    auto [chain, err] = certLoader.LoadCertsChainByURL(certURL);
+    if (!err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    if (!chain || chain->IsEmpty()) {
+        return AOS_ERROR_WRAP(Error(ErrorEnum::eNotFound, "certificate chain is empty"));
+    }
+
+    StaticString<cIDLen> foundSystemID;
+    Error                extractErr = ErrorEnum::eNotFound;
+
+    for (const auto& uri : (*chain)[0].mSubjectURLs) {
+        extractErr = GetSystemIDFromCert(uri, foundSystemID);
+        if (extractErr.IsNone()) {
+            break;
+        }
+    }
+
+    if (!extractErr.IsNone()) {
+        return extractErr;
+    }
+
+    if (auto assignErr = systemID.Assign(foundSystemID); !assignErr.IsNone()) {
+        return AOS_ERROR_WRAP(assignErr);
+    }
+
+    return ErrorEnum::eNone;
+}
+
 } // namespace aos::crypto

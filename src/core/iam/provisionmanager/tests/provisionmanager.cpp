@@ -5,11 +5,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <string>
+#include <vector>
+
 #include <gmock/gmock.h>
 
 #include <core/common/tests/utils/utils.hpp>
+#include <core/common/tools/heapallocator.hpp>
 #include <core/iam/provisionmanager/provisionmanager.hpp>
 #include <core/iam/tests/mocks/certhandlermock.hpp>
+#include <core/iam/tests/mocks/certloadermock.hpp>
 #include <core/iam/tests/mocks/provisionmanagermock.hpp>
 
 using namespace testing;
@@ -23,12 +28,107 @@ using namespace aos::tests::utils;
 
 class ProvisionManagerTest : public testing::Test {
 protected:
-    void SetUp() override { mProvisionManager.Init(mCallback, mCertHandler); }
+    struct StorageCert {
+        std::string                     mStorageID;
+        certhandler::CertModuleTypeEnum mType;
+        aos::Error                      mGetCertErr;
+        std::vector<std::string>        mSubjectURLs;
+        aos::Error                      mLoadErr;
+    };
 
+    void SetUp() override { mProvisionManager.Init(mCallback, mCertHandler, mCertLoader, mAllocator); }
+
+    // Matches aos::String against std::string by value (aos::String is a non-owning view).
+    static Matcher<const aos::String&> StrEq(const std::string& expected)
+    {
+        return Truly([expected](const aos::String& str) { return expected == str.CStr(); });
+    }
+
+    // Expects the storage IDs, module configs, current certs and cert chains of the given storages.
+    void ExpectStorages(const std::vector<StorageCert>& storages)
+    {
+        StorageIDs storageIDs;
+
+        for (const auto& storage : storages) {
+            ASSERT_TRUE(storageIDs.EmplaceBack(storage.mStorageID.c_str()).IsNone());
+        }
+
+        EXPECT_CALL(mCertHandler, GetStorageIDs)
+            .WillRepeatedly(DoAll(SetArgReferee<0>(storageIDs), Return(aos::ErrorEnum::eNone)));
+
+        for (const auto& storage : storages) {
+            certhandler::ModuleConfig moduleConfig;
+
+            moduleConfig.mCertType = storage.mType;
+
+            EXPECT_CALL(mCertHandler, GetModuleConfig(StrEq(storage.mStorageID)))
+                .WillRepeatedly(Return(aos::RetWithError<certhandler::ModuleConfig>(moduleConfig)));
+
+            if (storage.mType != certhandler::CertModuleTypeEnum::eCertKeyPair) {
+                EXPECT_CALL(mCertHandler, GetCertKey(StrEq(storage.mStorageID), _, _, _)).Times(0);
+
+                continue;
+            }
+
+            const auto certURL = "file:///" + storage.mStorageID + ".pem";
+
+            EXPECT_CALL(mCertHandler, GetCertKey(StrEq(storage.mStorageID), _, _, _))
+                .WillOnce(Invoke([storage, certURL](const aos::String&, const aos::Array<uint8_t>& issuer,
+                                     const aos::Array<uint8_t>& serial, aos::CertInfo& certInfo) {
+                    EXPECT_TRUE(issuer.IsEmpty());
+                    EXPECT_TRUE(serial.IsEmpty());
+
+                    if (!storage.mGetCertErr.IsNone()) {
+                        return storage.mGetCertErr;
+                    }
+
+                    certInfo.mCertURL = certURL.c_str();
+
+                    return aos::Error(aos::ErrorEnum::eNone);
+                }));
+
+            if (!storage.mGetCertErr.IsNone()) {
+                continue;
+            }
+
+            EXPECT_CALL(mCertLoader, LoadCertsChainByURL(StrEq(certURL)))
+                .WillOnce(Invoke([this, storage](const aos::String&) {
+                    if (!storage.mLoadErr.IsNone()) {
+                        return aos::RetWithError<aos::SharedPtr<aos::crypto::x509::CertificateChain>>(
+                            nullptr, storage.mLoadErr);
+                    }
+
+                    auto chain = aos::MakeShared<aos::crypto::x509::CertificateChain>(&mAllocator);
+
+                    chain->EmplaceBack();
+
+                    for (const auto& url : storage.mSubjectURLs) {
+                        chain->Back().mSubjectURLs.EmplaceBack(url.c_str());
+                    }
+
+                    return aos::RetWithError<aos::SharedPtr<aos::crypto::x509::CertificateChain>>(chain);
+                }));
+        }
+    }
+
+    // mAllocator must be declared before the objects that allocate from it.
+    aos::HeapAllocator           mAllocator;
     ProvisionManagerCallbackMock mCallback;
     certhandler::CertHandlerMock mCertHandler;
+    aos::crypto::CertLoaderMock  mCertLoader;
     ProvisionManager             mProvisionManager;
 };
+
+namespace {
+
+constexpr auto cKeyPair    = certhandler::CertModuleTypeEnum::eCertKeyPair;
+constexpr auto cSelfSigned = certhandler::CertModuleTypeEnum::eSelfSigned;
+constexpr auto cRootCerts  = certhandler::CertModuleTypeEnum::eRootCerts;
+
+const std::string cUnit1URN = "urn:aos:unit:unit-1";
+const std::string cUnit2URN = "urn:aos:unit:unit-2";
+
+} // namespace
 
 /***********************************************************************************************************************
  * Tests
@@ -201,17 +301,154 @@ TEST_F(ProvisionManagerTest, GetCertKeyStorageIDs)
     EXPECT_EQ(storageIDs, aos::RetWithError<StorageIDs>(expectedStorageIDs));
 }
 
-TEST_F(ProvisionManagerTest, FinishProvisioning)
+TEST_F(ProvisionManagerTest, FinishProvisioningNoSystemID)
 {
+    ExpectStorages({{"iam", cKeyPair, aos::ErrorEnum::eNone, {"urn:aos:domain:aosedge.io"}, aos::ErrorEnum::eNone},
+        {"sm", cKeyPair, aos::ErrorEnum::eNone, {}, aos::ErrorEnum::eNone}});
+
+    EXPECT_CALL(mCallback, OnFinishProvisioning(aos::String("password"))).WillOnce(Return(aos::ErrorEnum::eNone));
+
+    aos::StaticString<aos::cIDLen> systemID {"stale"};
+
+    auto err = mProvisionManager.FinishProvisioning("password", systemID);
+    EXPECT_TRUE(err.IsNone()) << err.Message();
+    EXPECT_TRUE(systemID.IsEmpty());
+}
+
+TEST_F(ProvisionManagerTest, FinishProvisioningSameSystemID)
+{
+    ExpectStorages({{"iam", cKeyPair, aos::ErrorEnum::eNone, {cUnit1URN}, aos::ErrorEnum::eNone},
+        {"sm", cKeyPair, aos::ErrorEnum::eNone, {"urn:aos:domain:aosedge.io", cUnit1URN}, aos::ErrorEnum::eNone}});
+
     EXPECT_CALL(mCallback, OnFinishProvisioning).WillOnce(Return(aos::ErrorEnum::eNone));
 
-    auto err = mProvisionManager.FinishProvisioning("password");
+    aos::StaticString<aos::cIDLen> systemID;
+
+    auto err = mProvisionManager.FinishProvisioning("password", systemID);
     EXPECT_TRUE(err.IsNone()) << err.Message();
+    EXPECT_EQ(systemID, "unit-1");
+}
+
+TEST_F(ProvisionManagerTest, FinishProvisioningSystemIDInSomeCerts)
+{
+    const std::vector<std::vector<std::string>> subjectURLs[] = {{{cUnit1URN}, {}}, {{}, {cUnit1URN}}};
+
+    for (const auto& urls : subjectURLs) {
+        ExpectStorages({{"iam", cKeyPair, aos::ErrorEnum::eNone, urls[0], aos::ErrorEnum::eNone},
+            {"sm", cKeyPair, aos::ErrorEnum::eNone, urls[1], aos::ErrorEnum::eNone}});
+
+        EXPECT_CALL(mCallback, OnFinishProvisioning).Times(0);
+
+        aos::StaticString<aos::cIDLen> systemID;
+
+        auto err = mProvisionManager.FinishProvisioning("password", systemID);
+        EXPECT_TRUE(err.Is(aos::ErrorEnum::eInvalidArgument)) << err.Message();
+        EXPECT_TRUE(systemID.IsEmpty());
+
+        Mock::VerifyAndClearExpectations(&mCertHandler);
+        Mock::VerifyAndClearExpectations(&mCertLoader);
+        Mock::VerifyAndClearExpectations(&mCallback);
+    }
+}
+
+TEST_F(ProvisionManagerTest, FinishProvisioningDifferentSystemIDs)
+{
+    ExpectStorages({{"iam", cKeyPair, aos::ErrorEnum::eNone, {cUnit1URN}, aos::ErrorEnum::eNone},
+        {"sm", cKeyPair, aos::ErrorEnum::eNone, {cUnit2URN}, aos::ErrorEnum::eNone}});
+
+    EXPECT_CALL(mCallback, OnFinishProvisioning).Times(0);
+
+    aos::StaticString<aos::cIDLen> systemID;
+
+    auto err = mProvisionManager.FinishProvisioning("password", systemID);
+    EXPECT_TRUE(err.Is(aos::ErrorEnum::eInvalidArgument)) << err.Message();
+    EXPECT_TRUE(systemID.IsEmpty());
+}
+
+TEST_F(ProvisionManagerTest, FinishProvisioningIgnoresNonKeyPairStorages)
+{
+    ExpectStorages({{"iam", cKeyPair, aos::ErrorEnum::eNone, {cUnit1URN}, aos::ErrorEnum::eNone},
+        {"selfsigned", cSelfSigned, aos::ErrorEnum::eNone, {}, aos::ErrorEnum::eNone},
+        {"root", cRootCerts, aos::ErrorEnum::eNone, {}, aos::ErrorEnum::eNone}});
+
+    EXPECT_CALL(mCallback, OnFinishProvisioning).WillOnce(Return(aos::ErrorEnum::eNone));
+
+    aos::StaticString<aos::cIDLen> systemID;
+
+    auto err = mProvisionManager.FinishProvisioning("password", systemID);
+    EXPECT_TRUE(err.IsNone()) << err.Message();
+    EXPECT_EQ(systemID, "unit-1");
+}
+
+TEST_F(ProvisionManagerTest, FinishProvisioningSkipsStorageWithoutCert)
+{
+    ExpectStorages({{"iam", cKeyPair, aos::ErrorEnum::eNone, {cUnit1URN}, aos::ErrorEnum::eNone},
+        {"sm", cKeyPair, aos::ErrorEnum::eNotFound, {}, aos::ErrorEnum::eNone}});
+
+    EXPECT_CALL(mCallback, OnFinishProvisioning).WillOnce(Return(aos::ErrorEnum::eNone));
+
+    aos::StaticString<aos::cIDLen> systemID;
+
+    auto err = mProvisionManager.FinishProvisioning("password", systemID);
+    EXPECT_TRUE(err.IsNone()) << err.Message();
+    EXPECT_EQ(systemID, "unit-1");
+}
+
+TEST_F(ProvisionManagerTest, FinishProvisioningNoCerts)
+{
+    ExpectStorages({{"iam", cKeyPair, aos::ErrorEnum::eNotFound, {}, aos::ErrorEnum::eNone}});
+
+    EXPECT_CALL(mCallback, OnFinishProvisioning).WillOnce(Return(aos::ErrorEnum::eNone));
+
+    aos::StaticString<aos::cIDLen> systemID;
+
+    auto err = mProvisionManager.FinishProvisioning("password", systemID);
+    EXPECT_TRUE(err.IsNone()) << err.Message();
+    EXPECT_TRUE(systemID.IsEmpty());
+}
+
+TEST_F(ProvisionManagerTest, FinishProvisioningGetCertFails)
+{
+    ExpectStorages({{"iam", cKeyPair, aos::ErrorEnum::eFailed, {}, aos::ErrorEnum::eNone}});
+
+    EXPECT_CALL(mCallback, OnFinishProvisioning).Times(0);
+
+    aos::StaticString<aos::cIDLen> systemID;
+
+    EXPECT_TRUE(mProvisionManager.FinishProvisioning("password", systemID).Is(aos::ErrorEnum::eFailed));
+}
+
+TEST_F(ProvisionManagerTest, FinishProvisioningLoadCertFails)
+{
+    ExpectStorages({{"iam", cKeyPair, aos::ErrorEnum::eNone, {}, aos::ErrorEnum::eFailed}});
+
+    EXPECT_CALL(mCallback, OnFinishProvisioning).Times(0);
+
+    aos::StaticString<aos::cIDLen> systemID;
+
+    EXPECT_TRUE(mProvisionManager.FinishProvisioning("password", systemID).Is(aos::ErrorEnum::eFailed));
+}
+
+TEST_F(ProvisionManagerTest, FinishProvisioningGetStorageIDsFails)
+{
+    EXPECT_CALL(mCertHandler, GetStorageIDs).WillOnce(Return(aos::ErrorEnum::eFailed));
+    EXPECT_CALL(mCallback, OnFinishProvisioning).Times(0);
+
+    aos::StaticString<aos::cIDLen> systemID;
+
+    EXPECT_TRUE(mProvisionManager.FinishProvisioning("password", systemID).Is(aos::ErrorEnum::eFailed));
+}
+
+TEST_F(ProvisionManagerTest, FinishProvisioningCallbackFails)
+{
+    ExpectStorages({{"iam", cKeyPair, aos::ErrorEnum::eNone, {cUnit1URN}, aos::ErrorEnum::eNone}});
 
     EXPECT_CALL(mCallback, OnFinishProvisioning).WillOnce(Return(aos::ErrorEnum::eFailed));
 
-    err = mProvisionManager.FinishProvisioning("password");
-    EXPECT_TRUE(!err.IsNone()) << err.Message();
+    aos::StaticString<aos::cIDLen> systemID;
+
+    EXPECT_TRUE(mProvisionManager.FinishProvisioning("password", systemID).Is(aos::ErrorEnum::eFailed));
+    EXPECT_TRUE(systemID.IsEmpty());
 }
 
 TEST_F(ProvisionManagerTest, CreateKey)

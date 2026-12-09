@@ -53,12 +53,14 @@ classDiagram
 At initialization `nodeinfoprovider` gets all nodes infos from IAM and caches them internally. When new SM info
 received, it updates runtime and resource infos for the corresponding node info.
 
-`nodeinfoprovider` may override node state received from IAM node info if this node has SM Aos service:
+`nodeinfoprovider` may override node state received from IAM node info if this node has SM Aos service. Nodes in the
+`unprovisioned` and `provisioned` states don't run services, so SM info is not awaited for them and their state is not
+overridden:
 
-* if node state in IAM node info is `online` or `paused` and corresponding SM is not connected and SM info is not
+* if node state in IAM node info is `attached` or `paused` and corresponding SM is not connected and SM info is not
   received then combined node state is set to `offline`;
 
-* if node state in IAM node info is `online` or `paused` and corresponding SM is not connected or SM info is not
+* if node state in IAM node info is `attached` or `paused` and corresponding SM is not connected or SM info is not
   received during configurable timeout then combined node state is set to `error`. It is changed to IAM node info state
   once the corresponding SM is connected and SM info is received.
 
@@ -71,7 +73,7 @@ sequenceDiagram
     iamclient -->> nodeinfoprovider: OK
 
     loop node ID's
-        nodeinfoprovider ->> iamclient: GetNodeInfo(state = online || paused)
+        nodeinfoprovider ->> iamclient: GetNodeInfo(state = attached || paused)
         iamclient -->> nodeinfoprovider: node info
 
         nodeinfoprovider ->> nodeinfoprovider: state = offline
@@ -81,14 +83,14 @@ sequenceDiagram
         smcontroller -->> nodeinfoprovider: OnSMConnected
         smcontroller -->> nodeinfoprovider: OnSMInfoReceived
 
-        nodeinfoprovider ->> nodeinfoprovider: state = online || paused
+        nodeinfoprovider ->> nodeinfoprovider: state = attached || paused
 
         alt SM connection lost
             smcontroller -->> nodeinfoprovider: OnSMDisconnected
             nodeinfoprovider ->> nodeinfoprovider: state = error
 
             smcontroller -->> nodeinfoprovider: OnSMDConnected
-            nodeinfoprovider ->> nodeinfoprovider: state = online || paused
+            nodeinfoprovider ->> nodeinfoprovider: state = attached || paused
         end
     else
         nodeinfoprovider ->> nodeinfoprovider: wait SM info timeout
@@ -97,7 +99,7 @@ sequenceDiagram
         alt SM connected
             smcontroller -->> nodeinfoprovider: OnSMConnected
             smcontroller -->> nodeinfoprovider: OnSMInfoReceived
-            nodeinfoprovider ->> nodeinfoprovider: state = online || paused
+            nodeinfoprovider ->> nodeinfoprovider: state = attached || paused
         end
     end
 ```

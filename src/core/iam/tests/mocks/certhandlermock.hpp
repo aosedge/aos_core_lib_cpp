@@ -36,6 +36,16 @@ public:
 };
 
 /**
+ * HSM data storage mock.
+ */
+class HSMDataStorageMock : public HSMDataStorageItf {
+public:
+    MOCK_METHOD(Error, GetHSMData, (const String&, const String&, String&), (override));
+    MOCK_METHOD(Error, SetHSMData, (const String&, const String&, const String&), (override));
+    MOCK_METHOD(Error, RemoveHSMData, (const String&, const String&), (override));
+};
+
+/**
  * Provides interface to mock HSM interface.
  */
 class HSMMock : public HSMItf {
@@ -51,6 +61,9 @@ public:
     MOCK_METHOD(Error, ValidateKeysCertificates,
         (Array<StaticString<cURLLen>>&, Array<StaticString<cURLLen>>&, Array<CertInfo>&), (override));
     MOCK_METHOD(Error, ValidateRootCertificates, (Array<CertInfo>&), (override));
+    MOCK_METHOD(Error, GetData, (const String&, String&), (override));
+    MOCK_METHOD(Error, SetData, (const String&, const String&), (override));
+    MOCK_METHOD(Error, RemoveData, (const String&), (override));
 };
 
 } // namespace aos::iam::certhandler

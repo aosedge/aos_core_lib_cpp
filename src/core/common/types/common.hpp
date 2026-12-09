@@ -481,6 +481,7 @@ public:
     enum class Enum {
         eUnprovisioned,
         eProvisioned,
+        eAttached,
         ePaused,
         eError,
     };
@@ -490,6 +491,7 @@ public:
         static const char* const sStrings[] = {
             "unprovisioned",
             "provisioned",
+            "attached",
             "paused",
             "error",
         };

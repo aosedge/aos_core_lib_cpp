@@ -118,9 +118,10 @@ public:
      * Finishes provisioning.
      *
      * @param password password.
-     * @returns Error.
+     * @param[out] systemID System ID of the applied certificates, empty if the certificates have no System ID.
+     * @returns Error. ErrorEnum::eInvalidArgument if the certificates contain inconsistent System IDs.
      */
-    virtual Error FinishProvisioning(const String& password) = 0;
+    virtual Error FinishProvisioning(const String& password, String& systemID) = 0;
 
     /**
      * Deprovisions.

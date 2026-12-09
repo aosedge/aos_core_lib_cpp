@@ -42,7 +42,7 @@ Error IdentHandler::Start()
     // Cert provider is called without holding mMutex: it notifies listeners under its own lock.
     StaticString<cIDLen> systemID;
 
-    if (auto err = GetSystemIDFromOnlineCert(systemID); !err.IsNone()) {
+    if (auto err = GetSystemIDFromIAMCert(systemID); !err.IsNone()) {
         LOG_WRN() << "System ID is not available yet" << Log::Field(err);
     } else {
         LockGuard lock {mMutex};
@@ -50,7 +50,7 @@ Error IdentHandler::Start()
         mSystemID = systemID;
     }
 
-    if (auto err = mCertProvider->SubscribeCertKeyListener(cOnlineCert, *this); !err.IsNone()) {
+    if (auto err = mCertProvider->SubscribeCertKeyListener(cIAMCert, *this); !err.IsNone()) {
         return AOS_ERROR_WRAP(err);
     }
 
@@ -94,7 +94,7 @@ Error IdentHandler::GetSystemInfo(SystemInfo& info)
     // Once subscribed, System ID is updated by OnCertChanged. Fetching the cert here is safe only while
     // not subscribed: cert provider calls OnCertChanged under its own lock, which would invert the lock order.
     if (mSystemID.IsEmpty() && !mSubscribed) {
-        if (auto err = GetSystemIDFromOnlineCert(mSystemID); !err.IsNone()) {
+        if (auto err = GetSystemIDFromIAMCert(mSystemID); !err.IsNone()) {
             LOG_WRN() << "System ID is not available yet" << Log::Field(err);
         }
     }
@@ -138,32 +138,33 @@ Error IdentHandler::UnsubscribeListener(iamclient::SubjectsListenerItf& subjects
 
 void IdentHandler::OnCertKeyChanged(const CertInfo& info)
 {
-    LOG_DBG() << "Online certificate changed, updating System ID";
+    LOG_DBG() << "IAM certificate changed, updating System ID";
 
     // Called by cert provider under its lock: use the provided cert info instead of calling back into it.
     StaticString<cIDLen> systemID;
 
     if (auto err = GetSystemIDFromCertURL(info.mCertURL, systemID); !err.IsNone()) {
-        LOG_ERR() << "Failed to update System ID from online certificate" << Log::Field(err);
+        LOG_ERR() << "Failed to update System ID from IAM certificate" << Log::Field(err);
 
         return;
     }
 
     LockGuard lock {mMutex};
 
+    // Empty System ID means the certificate has no System ID: node is not a member of a unit.
     mSystemID = systemID;
 
-    LOG_INF() << "System ID updated from online certificate" << Log::Field("systemID", mSystemID);
+    LOG_INF() << "System ID updated from IAM certificate" << Log::Field("systemID", mSystemID);
 }
 
-Error IdentHandler::GetSystemIDFromOnlineCert(String& systemID)
+Error IdentHandler::GetSystemIDFromIAMCert(String& systemID)
 {
     auto certInfo = MakeUnique<CertInfo>(mAllocator);
     if (!certInfo) {
         return AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
     }
 
-    if (auto err = mCertProvider->GetCertKey(cOnlineCert, {}, {}, *certInfo); !err.IsNone()) {
+    if (auto err = mCertProvider->GetCertKey(cIAMCert, {}, {}, *certInfo); !err.IsNone()) {
         return AOS_ERROR_WRAP(err);
     }
 
@@ -172,34 +173,20 @@ Error IdentHandler::GetSystemIDFromOnlineCert(String& systemID)
 
 Error IdentHandler::GetSystemIDFromCertURL(const String& certURL, String& systemID)
 {
-    auto [chain, err] = mCertLoader->LoadCertsChainByURL(certURL);
-    if (!err.IsNone()) {
-        return AOS_ERROR_WRAP(err);
-    }
-
-    if (!chain || chain->IsEmpty()) {
-        return AOS_ERROR_WRAP(Error(ErrorEnum::eNotFound, "online certificate chain is empty"));
-    }
-
     StaticString<cIDLen> foundSystemID;
-    Error                extractErr = ErrorEnum::eNotFound;
 
-    for (const auto& uri : (*chain)[0].mSubjectURLs) {
-        extractErr = crypto::GetSystemIDFromCert(uri, foundSystemID);
-        if (extractErr.IsNone()) {
-            break;
-        }
-    }
+    auto err = crypto::GetSystemIDFromCertURL(*mCertLoader, certURL, foundSystemID);
+    if (err.Is(ErrorEnum::eNotFound)) {
+        LOG_INF() << "IAM certificate has no System ID";
 
-    if (!extractErr.IsNone()) {
-        return extractErr;
+        foundSystemID.Clear();
+    } else if (!err.IsNone()) {
+        return err;
     }
 
     if (auto assignErr = systemID.Assign(foundSystemID); !assignErr.IsNone()) {
         return AOS_ERROR_WRAP(assignErr);
     }
-
-    LOG_DBG() << "System ID found in certificate" << Log::Field("systemID", systemID);
 
     return ErrorEnum::eNone;
 }

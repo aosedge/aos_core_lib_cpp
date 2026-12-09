@@ -590,9 +590,8 @@ void Launcher::ResendUpdatedNodesInstances(UniqueLock<Mutex>& lock, bool doRebal
 void Launcher::WaitAllNodesConnected(UniqueLock<Mutex>& lock)
 {
     auto allNodesConnected = [this]() {
-        auto notConnected = [](const Node& node) {
-            return !node.IsConnected() && node.GetInfo().mState == NodeStateEnum::eProvisioned;
-        };
+        auto notConnected
+            = [](const Node& node) { return !node.IsConnected() && node.GetInfo().mState == NodeStateEnum::eAttached; };
 
         return !mNodeManager.GetNodes().ContainsIf(notConnected) || !mIsRunning;
     };

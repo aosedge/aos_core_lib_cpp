@@ -8,6 +8,9 @@
 #ifndef AOS_CORE_IAM_PROVISIONMANAGER_PROVISIONMANAGER_HPP_
 #define AOS_CORE_IAM_PROVISIONMANAGER_PROVISIONMANAGER_HPP_
 
+#include <core/common/crypto/itf/certloader.hpp>
+#include <core/common/tools/memory.hpp>
+
 #include "itf/provisionmanager.hpp"
 
 namespace aos::iam::provisionmanager {
@@ -26,9 +29,12 @@ public:
      *
      * @param callback provision manager callback.
      * @param certHandler certificate handler.
+     * @param certLoader certificate loader.
+     * @param allocator allocator used for temporary objects.
      * @returns Error.
      */
-    Error Init(ProvisionManagerCallbackItf& callback, certhandler::CertHandlerItf& certHandler);
+    Error Init(ProvisionManagerCallbackItf& callback, certhandler::CertHandlerItf& certHandler,
+        crypto::CertLoaderItf& certLoader, AllocatorItf& allocator);
 
     /**
      * Starts provisioning.
@@ -76,12 +82,14 @@ public:
     Error UpdateRootCerts(const Array<StaticString<crypto::cCertPEMLen>>& pemCerts, Array<CertInfo>& infos) override;
 
     /**
-     * Finishes provisioning.
+     * Finishes provisioning. Checks System ID of the applied certificates before notifying the callback: either none
+     * of the certificates contains System ID or all of them contain the same one.
      *
      * @param password password.
+     * @param[out] systemID System ID of the certificates, empty if the certificates have no System ID.
      * @returns Error.
      */
-    Error FinishProvisioning(const String& password) override;
+    Error FinishProvisioning(const String& password, String& systemID) override;
 
     /**
      * Deprovisions.
@@ -92,8 +100,12 @@ public:
     Error Deprovision(const String& password) override;
 
 private:
+    Error GetCertsSystemID(String& systemID) const;
+
     ProvisionManagerCallbackItf* mCallback {};
     certhandler::CertHandlerItf* mCertHandler {};
+    crypto::CertLoaderItf*       mCertLoader {};
+    AllocatorItf*                mAllocator {};
 };
 
 /** @} */ // end of iam group

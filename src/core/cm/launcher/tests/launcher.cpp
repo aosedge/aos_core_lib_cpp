@@ -545,7 +545,7 @@ RuntimeInfo CreateRuntime(
 
 UnitNodeInfo CreateNodeInfo(const std::string& nodeID, size_t maxDMIPS, size_t totalRAM,
     const std::vector<RuntimeInfo>& runtimes = {}, const std::vector<ResourceInfo>& resources = {},
-    NodeState state = NodeStateEnum::eProvisioned, bool isConnected = true, Error error = ErrorEnum::eNone)
+    NodeState state = NodeStateEnum::eAttached, bool isConnected = true, Error error = ErrorEnum::eNone)
 {
     UnitNodeInfo nodeInfo;
 
@@ -5425,6 +5425,38 @@ TEST_F(CMLauncherNodeManagerTest, UnprovisionedNodeIsNotWaitedForStatus)
     EXPECT_EQ(mNodeManager->FindNode(cNodeIDLocalSM)->GetInfo().mState, NodeStateEnum::eUnprovisioned);
 }
 
+TEST_F(CMLauncherNodeManagerTest, ProvisionedNodeIsNotWaitedForStatus)
+{
+    auto nodeInfo = CreateNodeInfo(cNodeIDLocalSM, 1000, 1024, {CreateRuntime(cRunnerRunc)});
+
+    ASSERT_TRUE(mNodeManager->UpdateNodeInfo(nodeInfo));
+    ASSERT_TRUE(mNodeManager->NotifyNodeStatusReceived(cNodeIDLocalSM).IsNone());
+
+    EXPECT_CALL(mRunner, UpdateInstances(String(cNodeIDLocalSM), _, _)).WillOnce(Return(ErrorEnum::eNone));
+
+    auto running = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
+    auto active  = std::make_unique<StaticArray<SharedPtr<Instance>, cMaxNumInstances>>();
+
+    Mutex             mutex;
+    UniqueLock<Mutex> lock {mutex};
+
+    // Node becomes provisioned while node manager waits for its status.
+    std::thread thread([&]() {
+        LockGuard<Mutex> threadLock {mutex};
+
+        nodeInfo.mState = NodeStateEnum::eProvisioned;
+
+        EXPECT_TRUE(mNodeManager->UpdateNodeInfo(nodeInfo));
+    });
+
+    EXPECT_TRUE(mNodeManager->SendScheduledInstances(lock, *active, *running).IsNone());
+
+    (void)lock.Unlock();
+    thread.join();
+
+    EXPECT_EQ(mNodeManager->FindNode(cNodeIDLocalSM)->GetInfo().mState, NodeStateEnum::eProvisioned);
+}
+
 /***********************************************************************************************************************
  * Balancer tests
  **********************************************************************************************************************/
@@ -5473,7 +5505,7 @@ protected:
     }
 
     void AddNode(const std::string& nodeID, const std::vector<RuntimeInfo>& runtimes,
-        NodeState state = NodeStateEnum::eProvisioned, bool isConnected = true)
+        NodeState state = NodeStateEnum::eAttached, bool isConnected = true)
     {
         ASSERT_TRUE(mNodeManager->UpdateNodeInfo(CreateNodeInfo(nodeID, 1000, 1024, runtimes, {}, state, isConnected)));
         ASSERT_TRUE(mNodeManager->NotifyNodeStatusReceived(nodeID.c_str()).IsNone());
@@ -5545,7 +5577,7 @@ protected:
 TEST_F(CMLauncherBalancerTest, PolicyBalancing)
 {
     AddNode(cNodeIDLocalSM, {CreateRuntime(cRunnerRunc)});
-    AddNode(cNodeIDRemoteSM1, {CreateRuntime(cRunnerRunc)}, NodeStateEnum::eProvisioned, false);
+    AddNode(cNodeIDRemoteSM1, {CreateRuntime(cRunnerRunc)}, NodeStateEnum::eAttached, false);
     AddNode(cNodeIDRemoteSM2, {CreateRuntime(cRunnerRunc)}, NodeStateEnum::ePaused);
 
     AddInstance(cService1, "unknownNode", cRunnerRunc);
@@ -5576,6 +5608,28 @@ TEST_F(CMLauncherBalancerTest, PolicyBalancing)
         ASSERT_TRUE(instance) << itemID;
         EXPECT_EQ(instance->GetInfo().mNodeID, cNodeIDLocalSM) << itemID;
         EXPECT_EQ(instance->GetInfo().mRuntimeID, cRunnerRunc) << itemID;
+    }
+}
+
+TEST_F(CMLauncherBalancerTest, ProvisionedNodeIsNotScheduled)
+{
+    AddNode(cNodeIDLocalSM, {CreateRuntime(cRunnerRunc)});
+    AddNode(cNodeIDRemoteSM1, {CreateRuntime(cRunnerRunc)}, NodeStateEnum::eProvisioned);
+
+    AddInstance(cService1, cNodeIDRemoteSM1, cRunnerRunc);
+    AddInstance(cService2, "", cRunnerRunc);
+
+    ASSERT_TRUE(mInstanceManager->Start().IsNone());
+    ASSERT_EQ(mInstanceManager->GetActiveInstances().Size(), 2);
+
+    // The result is not checked: this test only verifies the placement of the instances.
+    (void)RunInstances(true);
+
+    for (const auto& itemID : {cService1, cService2}) {
+        auto instance = FindInstance(itemID);
+
+        ASSERT_TRUE(instance) << itemID;
+        EXPECT_EQ(instance->GetInfo().mNodeID, cNodeIDLocalSM) << itemID;
     }
 }
 

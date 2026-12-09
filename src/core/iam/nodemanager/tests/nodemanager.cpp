@@ -48,8 +48,7 @@ std::vector<T> ConvertToStl(const Array<T>& arr)
     return std::vector<T>(arr.begin(), arr.end());
 }
 
-NodeInfo CreateNodeInfo(
-    const String& id, aos::NodeStateEnum state = NodeStateEnum::eProvisioned, bool isConnected = true)
+NodeInfo CreateNodeInfo(const String& id, aos::NodeStateEnum state = NodeStateEnum::eAttached, bool isConnected = true)
 {
     NodeInfo info;
 
@@ -66,7 +65,7 @@ NodeInfo CreateNodeInfo(
 
 TEST_F(NodeManagerTest, Init)
 {
-    NodeInfo node0 = CreateNodeInfo("node0", NodeStateEnum::eProvisioned);
+    NodeInfo node0 = CreateNodeInfo("node0", NodeStateEnum::eAttached);
     NodeInfo node1 = CreateNodeInfo("node1", NodeStateEnum::ePaused);
 
     EXPECT_CALL(mStorage, GetAllNodeIDs(_)).WillOnce(Invoke([&](Array<StaticString<cIDLen>>& dst) {
@@ -110,7 +109,7 @@ TEST_F(NodeManagerTest, SetNodeInfoUnprovisioned)
 
 TEST_F(NodeManagerTest, SetNodeInfoProvisioned)
 {
-    NodeInfo info = CreateNodeInfo("node0", NodeStateEnum::eProvisioned, false);
+    NodeInfo info = CreateNodeInfo("node0", NodeStateEnum::eAttached, false);
 
     EXPECT_CALL(mStorage, SetNodeInfo(info)).WillOnce(Return(ErrorEnum::eNone));
     ASSERT_TRUE(mManager.SetNodeInfo(info).IsNone());
@@ -118,9 +117,9 @@ TEST_F(NodeManagerTest, SetNodeInfoProvisioned)
 
 TEST_F(NodeManagerTest, SetNodeStatePaused)
 {
-    NodeInfo info = CreateNodeInfo("node0", NodeStateEnum::eProvisioned);
+    NodeInfo info = CreateNodeInfo("node0", NodeStateEnum::eAttached);
 
-    EXPECT_CALL(mStorage, SetNodeInfo(Field(&NodeInfo::mState, NodeStateEnum::eProvisioned)))
+    EXPECT_CALL(mStorage, SetNodeInfo(Field(&NodeInfo::mState, NodeStateEnum::eAttached)))
         .WillOnce(Return(ErrorEnum::eNone));
     ASSERT_TRUE(mManager.SetNodeInfo(info).IsNone());
 
@@ -129,7 +128,7 @@ TEST_F(NodeManagerTest, SetNodeStatePaused)
     ASSERT_TRUE(mManager.SetNodeState(info.mNodeID, NodeStateEnum::ePaused).IsNone());
 }
 
-TEST_F(NodeManagerTest, SetNodeStateProvisioned)
+TEST_F(NodeManagerTest, SetNodeStateAttached)
 {
     NodeInfo info = CreateNodeInfo("node0", NodeStateEnum::ePaused);
 
@@ -137,14 +136,14 @@ TEST_F(NodeManagerTest, SetNodeStateProvisioned)
         .WillOnce(Return(ErrorEnum::eNone));
     ASSERT_TRUE(mManager.SetNodeInfo(info).IsNone());
 
-    EXPECT_CALL(mStorage, SetNodeInfo(Field(&NodeInfo::mState, NodeStateEnum::eProvisioned)))
+    EXPECT_CALL(mStorage, SetNodeInfo(Field(&NodeInfo::mState, NodeStateEnum::eAttached)))
         .WillOnce(Return(ErrorEnum::eNone));
-    ASSERT_TRUE(mManager.SetNodeState(info.mNodeID, NodeStateEnum::eProvisioned).IsNone());
+    ASSERT_TRUE(mManager.SetNodeState(info.mNodeID, NodeStateEnum::eAttached).IsNone());
 }
 
 TEST_F(NodeManagerTest, SetNodeConnected)
 {
-    NodeInfo info = CreateNodeInfo("node0", NodeStateEnum::eProvisioned, false);
+    NodeInfo info = CreateNodeInfo("node0", NodeStateEnum::eAttached, false);
 
     EXPECT_CALL(mStorage, SetNodeInfo(info)).WillOnce(Return(ErrorEnum::eNone));
     ASSERT_TRUE(mManager.SetNodeInfo(info).IsNone());
@@ -158,9 +157,9 @@ TEST_F(NodeManagerTest, SetNodeConnected)
 
 TEST_F(NodeManagerTest, SetNodeDisconnected)
 {
-    NodeInfo info = CreateNodeInfo("node0", NodeStateEnum::eProvisioned, true);
+    NodeInfo info = CreateNodeInfo("node0", NodeStateEnum::eAttached, true);
 
-    EXPECT_CALL(mStorage, SetNodeInfo(Field(&NodeInfo::mState, NodeStateEnum::eProvisioned)))
+    EXPECT_CALL(mStorage, SetNodeInfo(Field(&NodeInfo::mState, NodeStateEnum::eAttached)))
         .WillOnce(Return(ErrorEnum::eNone));
     ASSERT_TRUE(mManager.SetNodeInfo(info).IsNone());
 
@@ -183,7 +182,7 @@ TEST_F(NodeManagerTest, GetNodeInfoOK)
 {
     NodeInfo info = CreateNodeInfo("node0");
 
-    EXPECT_CALL(mStorage, SetNodeInfo(Field(&NodeInfo::mState, NodeStateEnum::eProvisioned)))
+    EXPECT_CALL(mStorage, SetNodeInfo(Field(&NodeInfo::mState, NodeStateEnum::eAttached)))
         .WillOnce(Return(ErrorEnum::eNone));
     ASSERT_TRUE(mManager.SetNodeInfo(info).IsNone());
 
@@ -220,7 +219,7 @@ TEST_F(NodeManagerTest, NotifyNodeInfoChangeOnSetNodeInfo)
     ASSERT_TRUE(mManager.SubscribeListener(listener).IsNone());
 
     EXPECT_CALL(listener, OnNodeInfoChanged(info)).Times(1);
-    EXPECT_CALL(mStorage, SetNodeInfo(Field(&NodeInfo::mState, NodeStateEnum::eProvisioned)))
+    EXPECT_CALL(mStorage, SetNodeInfo(Field(&NodeInfo::mState, NodeStateEnum::eAttached)))
         .WillOnce(Return(ErrorEnum::eNone));
 
     ASSERT_TRUE(mManager.SetNodeInfo(info).IsNone());

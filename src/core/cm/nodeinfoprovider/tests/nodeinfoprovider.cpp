@@ -113,7 +113,7 @@ protected:
             .WillRepeatedly(Invoke([](const String& nodeID, NodeInfo& nodeInfo) {
                 nodeInfo              = NodeInfo {};
                 nodeInfo.mNodeID      = nodeID;
-                nodeInfo.mState       = NodeStateEnum::eProvisioned;
+                nodeInfo.mState       = NodeStateEnum::eAttached;
                 nodeInfo.mIsConnected = false;
 
                 return ErrorEnum::eNone;
@@ -156,8 +156,8 @@ TEST_F(CMNodeInfoProviderTest, KnownInstancesAreProcessedOnStart)
     mConfig.mSMConnectionTimeout = Time::cSeconds;
 
     const std::array cNodes = {
-        CreateNodeInfo("node1", NodeStateEnum::eProvisioned, true),
-        CreateNodeInfo("node2", NodeStateEnum::eProvisioned, true),
+        CreateNodeInfo("node1", NodeStateEnum::eAttached, true),
+        CreateNodeInfo("node2", NodeStateEnum::eAttached, true),
     };
 
     for (const auto& node : cNodes) {
@@ -184,7 +184,7 @@ TEST_F(CMNodeInfoProviderTest, KnownInstancesAreProcessedOnStart)
         EXPECT_TRUE(mListener.Wait(2 * mConfig.mSMConnectionTimeout, *receivedInfo))
             << "Timeout waiting for node info change";
         EXPECT_STREQ(receivedInfo->mNodeID.CStr(), node->mNodeID.CStr());
-        EXPECT_EQ(receivedInfo->mState, NodeStateEnum::eProvisioned);
+        EXPECT_EQ(receivedInfo->mState, NodeStateEnum::eAttached);
         EXPECT_TRUE(receivedInfo->mIsConnected);
     }
 
@@ -200,8 +200,8 @@ TEST_F(CMNodeInfoProviderTest, GetAllNodeIDs)
     EXPECT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
     EXPECT_EQ(ids->Size(), 0);
 
-    mIAMNodeInfoProvider.SetNodeInfo(*CreateNodeInfo("node1", NodeStateEnum::eProvisioned, true));
-    mIAMNodeInfoProvider.SetNodeInfo(*CreateNodeInfo("node2", NodeStateEnum::eProvisioned, true));
+    mIAMNodeInfoProvider.SetNodeInfo(*CreateNodeInfo("node1", NodeStateEnum::eAttached, true));
+    mIAMNodeInfoProvider.SetNodeInfo(*CreateNodeInfo("node2", NodeStateEnum::eAttached, true));
 
     err = mNodeInfoProvider.Init(mAllocator, mConfig, mIAMNodeInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
@@ -222,8 +222,8 @@ TEST_F(CMNodeInfoProviderTest, GetAllNodeIDs)
 
 TEST_F(CMNodeInfoProviderTest, GetNodeInfo)
 {
-    mIAMNodeInfoProvider.SetNodeInfo(*CreateNodeInfo("node1", NodeStateEnum::eProvisioned, true));
-    mIAMNodeInfoProvider.SetNodeInfo(*CreateNodeInfo("node2", NodeStateEnum::eProvisioned, true));
+    mIAMNodeInfoProvider.SetNodeInfo(*CreateNodeInfo("node1", NodeStateEnum::eAttached, true));
+    mIAMNodeInfoProvider.SetNodeInfo(*CreateNodeInfo("node2", NodeStateEnum::eAttached, true));
 
     auto err = mNodeInfoProvider.Init(mAllocator, Config {Time::cDay}, mIAMNodeInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
@@ -236,13 +236,13 @@ TEST_F(CMNodeInfoProviderTest, GetNodeInfo)
     err = mNodeInfoProvider.GetNodeInfo("node1", *nodeInfo);
     EXPECT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
     EXPECT_STREQ(nodeInfo->mNodeID.CStr(), "node1");
-    EXPECT_EQ(nodeInfo->mState, NodeStateEnum::eProvisioned);
+    EXPECT_EQ(nodeInfo->mState, NodeStateEnum::eAttached);
     EXPECT_FALSE(nodeInfo->mIsConnected);
 
     err = mNodeInfoProvider.GetNodeInfo("node2", *nodeInfo);
     EXPECT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
     EXPECT_STREQ(nodeInfo->mNodeID.CStr(), "node2");
-    EXPECT_EQ(nodeInfo->mState, NodeStateEnum::eProvisioned);
+    EXPECT_EQ(nodeInfo->mState, NodeStateEnum::eAttached);
     EXPECT_FALSE(nodeInfo->mIsConnected);
 
     err = mNodeInfoProvider.GetNodeInfo("node3", *nodeInfo);
@@ -254,7 +254,7 @@ TEST_F(CMNodeInfoProviderTest, GetNodeInfo)
 
 TEST_F(CMNodeInfoProviderTest, NodeWithoutSMComponent)
 {
-    auto nodeInfo = CreateNodeInfo("node1", NodeStateEnum::eProvisioned, true, false);
+    auto nodeInfo = CreateNodeInfo("node1", NodeStateEnum::eAttached, true, false);
 
     auto err = mNodeInfoProvider.Init(mAllocator, mConfig, mIAMNodeInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
@@ -271,7 +271,7 @@ TEST_F(CMNodeInfoProviderTest, NodeWithoutSMComponent)
     auto receivedInfo = std::make_unique<UnitNodeInfo>();
     EXPECT_TRUE(mListener.Wait(Time::cSeconds * 2, *receivedInfo)) << "Timeout waiting for node info change";
     EXPECT_STREQ(receivedInfo->mNodeID.CStr(), nodeInfo->mNodeID.CStr());
-    EXPECT_EQ(receivedInfo->mState, NodeStateEnum::eProvisioned);
+    EXPECT_EQ(receivedInfo->mState, NodeStateEnum::eAttached);
     EXPECT_TRUE(receivedInfo->mIsConnected);
 
     err = mNodeInfoProvider.Stop();
@@ -281,7 +281,7 @@ TEST_F(CMNodeInfoProviderTest, NodeWithoutSMComponent)
 TEST_F(CMNodeInfoProviderTest, NodeWithSMComponent)
 {
     const std::array cNodeInfos = {
-        CreateNodeInfo("node1", NodeStateEnum::eProvisioned, false),
+        CreateNodeInfo("node1", NodeStateEnum::eAttached, false),
         CreateNodeInfo("node2", NodeStateEnum::eError, false),
     };
 
@@ -304,7 +304,7 @@ TEST_F(CMNodeInfoProviderTest, NodeWithSMComponent)
         EXPECT_EQ(receivedInfo->mState, NodeStateEnum::eError);
         EXPECT_FALSE(receivedInfo->mIsConnected);
 
-        const auto onlineNodeInfo = CreateNodeInfo(nodeInfo->mNodeID, NodeStateEnum::eProvisioned, true);
+        const auto onlineNodeInfo = CreateNodeInfo(nodeInfo->mNodeID, NodeStateEnum::eAttached, true);
 
         mIAMNodeInfoProvider.SetNodeInfo(*onlineNodeInfo);
         mIAMNodeInfoProvider.NotifyNodeInfoChanged(*onlineNodeInfo);
@@ -323,7 +323,7 @@ TEST_F(CMNodeInfoProviderTest, NodeWithSMComponent)
         receivedInfo = std::make_unique<UnitNodeInfo>();
         EXPECT_TRUE(mListener.Wait(Time::cSeconds * 2, *receivedInfo)) << "Timeout waiting for node info change";
         EXPECT_STREQ(receivedInfo->mNodeID.CStr(), nodeInfo->mNodeID.CStr());
-        EXPECT_EQ(receivedInfo->mState, NodeStateEnum::eProvisioned);
+        EXPECT_EQ(receivedInfo->mState, NodeStateEnum::eAttached);
         EXPECT_TRUE(receivedInfo->mIsConnected);
 
         // On SM disconnection, an immediate notification should be sent with isConnected = false
@@ -346,7 +346,7 @@ TEST_F(CMNodeInfoProviderTest, NodeSetToOnlineIfBothIAMAndSMAreReceived)
     const auto cWaitTimedout  = mConfig.mSMConnectionTimeout + Time::cSeconds;
     const auto cWaitImmediate = Time::cSeconds / 10;
 
-    auto cNodeInfo = CreateNodeInfo("node1", NodeStateEnum::eProvisioned, false);
+    auto cNodeInfo = CreateNodeInfo("node1", NodeStateEnum::eAttached, false);
 
     auto err = mNodeInfoProvider.Init(mAllocator, mConfig, mIAMNodeInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
@@ -373,7 +373,7 @@ TEST_F(CMNodeInfoProviderTest, NodeSetToOnlineIfBothIAMAndSMAreReceived)
     receivedInfo = std::make_unique<UnitNodeInfo>();
     EXPECT_TRUE(mListener.Wait(cWaitImmediate, *receivedInfo)) << "Timeout waiting for node info change";
     EXPECT_STREQ(receivedInfo->mNodeID.CStr(), cNodeInfo->mNodeID.CStr());
-    EXPECT_EQ(receivedInfo->mState, NodeStateEnum::eProvisioned);
+    EXPECT_EQ(receivedInfo->mState, NodeStateEnum::eAttached);
     EXPECT_TRUE(receivedInfo->mIsConnected);
 
     err = mNodeInfoProvider.Stop();
@@ -411,9 +411,40 @@ TEST_F(CMNodeInfoProviderTest, NodeSetToUnprovisionedIfSMNotConnectedButNodeInfo
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 }
 
+TEST_F(CMNodeInfoProviderTest, ProvisionedNodeIsNotWaitedForSMInfo)
+{
+    mConfig.mSMConnectionTimeout = 2 * Time::cSeconds;
+
+    const auto cWaitTimedout = mConfig.mSMConnectionTimeout + Time::cSeconds;
+
+    auto cNodeInfo = CreateNodeInfo("node1", NodeStateEnum::eProvisioned, true);
+
+    auto err = mNodeInfoProvider.Init(mAllocator, mConfig, mIAMNodeInfoProvider);
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    err = mNodeInfoProvider.Start();
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    err = mNodeInfoProvider.SubscribeListener(mListener);
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    auto receivedInfo = std::make_unique<UnitNodeInfo>();
+
+    mIAMNodeInfoProvider.SetNodeInfo(*cNodeInfo);
+    mIAMNodeInfoProvider.NotifyNodeInfoChanged(*cNodeInfo);
+
+    EXPECT_TRUE(mListener.Wait(cWaitTimedout, *receivedInfo)) << "Timeout waiting for node info change";
+    EXPECT_STREQ(receivedInfo->mNodeID.CStr(), cNodeInfo->mNodeID.CStr());
+    EXPECT_EQ(receivedInfo->mState, NodeStateEnum::eProvisioned);
+    EXPECT_TRUE(receivedInfo->mIsConnected);
+
+    err = mNodeInfoProvider.Stop();
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+}
+
 TEST_F(CMNodeInfoProviderTest, NotifySubscribersOnceSMInfoReceived)
 {
-    const auto cNodeInfo = CreateNodeInfo("node1", NodeStateEnum::eProvisioned, false);
+    const auto cNodeInfo = CreateNodeInfo("node1", NodeStateEnum::eAttached, false);
 
     auto err = mNodeInfoProvider.Init(mAllocator, mConfig, mIAMNodeInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
@@ -427,7 +458,7 @@ TEST_F(CMNodeInfoProviderTest, NotifySubscribersOnceSMInfoReceived)
     mIAMNodeInfoProvider.SetNodeInfo(*cNodeInfo);
     mIAMNodeInfoProvider.NotifyNodeInfoChanged(*cNodeInfo);
 
-    const auto onlineNodeInfo = CreateNodeInfo(cNodeInfo->mNodeID, NodeStateEnum::eProvisioned, true);
+    const auto onlineNodeInfo = CreateNodeInfo(cNodeInfo->mNodeID, NodeStateEnum::eAttached, true);
 
     mIAMNodeInfoProvider.SetNodeInfo(*onlineNodeInfo);
     mIAMNodeInfoProvider.NotifyNodeInfoChanged(*onlineNodeInfo);
@@ -440,7 +471,7 @@ TEST_F(CMNodeInfoProviderTest, NotifySubscribersOnceSMInfoReceived)
     EXPECT_TRUE(mListener.Wait(mConfig.mSMConnectionTimeout / 3, *receivedInfo))
         << "Timeout waiting for node info change";
     EXPECT_STREQ(receivedInfo->mNodeID.CStr(), cNodeInfo->mNodeID.CStr());
-    EXPECT_EQ(receivedInfo->mState, NodeStateEnum::eProvisioned);
+    EXPECT_EQ(receivedInfo->mState, NodeStateEnum::eAttached);
     EXPECT_TRUE(receivedInfo->mIsConnected);
 
     err = mNodeInfoProvider.Stop();
