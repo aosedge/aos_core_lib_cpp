@@ -27,14 +27,16 @@ public:
     virtual ~LauncherItf() = default;
 
     /**
-     * Update running instances.
+     * Runs the desired set of node instances.
      *
-     * @param stopInstances instances to stop.
-     * @param startInstances instances to start.
+     * The node instances that aren't in the desired set are stopped. The instances are processed asynchronously and
+     * their further state changes are reported by instance statuses.
+     *
+     * @param instances desired set of node instances.
+     * @param[out] statuses initial node instances statuses.
      * @return Error.
      */
-    virtual Error UpdateInstances(const Array<InstanceIdent>& stopInstances, const Array<InstanceInfo>& startInstances)
-        = 0;
+    virtual Error RunInstances(const Array<InstanceInfo>& instances, Array<InstanceStatus>& statuses) = 0;
 };
 
 /** @}*/

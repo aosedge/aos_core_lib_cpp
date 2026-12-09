@@ -124,10 +124,19 @@ sequenceDiagram
 
 Launcher processes instances in parallel using a thread pool.
 
-## Update instances
+## Run instances
 
-On update instances request, launcher checks if previous launch is still in progress. If so, it returns
-`eWrongState` error. Otherwise, it stops the requested instances and removes them from storage and local cache.
+The run instances request carries the full desired set of node instances. Launcher checks if previous launch is still
+in progress. If so, it returns `eWrongState` error. Otherwise, it accepts the request and returns the initial node
+instances statuses synchronously:
+
+* an instance that is kept unchanged has its current status;
+* a new instance or an instance with modified parameters has the `eActivating` state;
+* a persistent instance that isn't in the desired set is kept with its current status;
+* an instance that is stopped isn't included.
+
+Then launcher processes the request asynchronously. It stops the node instances that aren't in the desired set, except
+the persistent ones, and the instances with modified parameters, and removes them from storage and local cache.
 It then removes unused update items and installs required items, once per item ID and version.
 If reading the item statuses fails, launcher logs the error and attempts to install all required items.
 
@@ -146,10 +155,11 @@ sequenceDiagram
     participant runtimes@{ "type" : "collections" }
     participant storage
 
-    smclient ->> launcher: UpdateInstances
+    smclient ->> launcher: RunInstances
     alt Previous launch is in progress
         launcher ->> smclient: eWrongState
     else Previous launch completed
+        launcher ->> smclient: initial instances statuses
         loop Stop instances
             launcher ->> runtimes: StopInstance
             launcher ->> launcher: Stop instance network
@@ -242,9 +252,9 @@ Propagates updated instances statuses received from runtimes.
 
 Implements main launcher functionality to start and stop node instances.
 
-### UpdateInstances
+### RunInstances
 
-Start and stop node instances.
+Runs the desired set of node instances and returns the initial node instances statuses.
 
 ## aos::sm::launcher::RebooterItf
 

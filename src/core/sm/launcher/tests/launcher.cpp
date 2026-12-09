@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <functional>
@@ -272,6 +273,62 @@ protected:
         return instanceID.Assign(String(id.c_str()));
     }
 
+    // Runs the desired set built the way CM builds it: the start instances replace or add instances and the stop
+    // instances are removed from the set. The initial set is the instances stored by the launcher.
+    Error UpdateInstances(const Array<InstanceIdent>& stopInstances, const Array<InstanceInfo>& startInstances)
+    {
+        if (!mRunInstancesInitialized) {
+            auto storedInstances = std::make_unique<InstanceInfoArray>();
+
+            if (auto err = mStorage.GetAllInstancesInfos(*storedInstances); !err.IsNone()) {
+                return err;
+            }
+
+            mRunInstances.assign(storedInstances->begin(), storedInstances->end());
+            mRunInstancesInitialized = true;
+        }
+
+        for (const auto& stopInstance : stopInstances) {
+            mRunInstances.erase(std::remove_if(mRunInstances.begin(), mRunInstances.end(),
+                                    [&stopInstance](const InstanceInfo& info) {
+                                        return static_cast<const InstanceIdent&>(info) == stopInstance;
+                                    }),
+                mRunInstances.end());
+        }
+
+        for (const auto& startInstance : startInstances) {
+            auto it = std::find_if(
+                mRunInstances.begin(), mRunInstances.end(), [&startInstance](const InstanceInfo& info) {
+                    return static_cast<const InstanceIdent&>(info) == static_cast<const InstanceIdent&>(startInstance);
+                });
+
+            if (it != mRunInstances.end()) {
+                *it = startInstance;
+            } else {
+                mRunInstances.push_back(startInstance);
+            }
+        }
+
+        auto instances = std::make_unique<InstanceInfoArray>();
+
+        for (const auto& instance : mRunInstances) {
+            if (auto err = instances->PushBack(instance); !err.IsNone()) {
+                return err;
+            }
+        }
+
+        return mLauncher.RunInstances(*instances, mRunStatuses);
+    }
+
+    // Replaces the desired set by the given instances: the other instances are stopped.
+    Error RunOnly(const std::vector<InstanceInfo>& instances)
+    {
+        mRunInstances.clear();
+        mRunInstancesInitialized = true;
+
+        return RunUpdate({}, instances);
+    }
+
     Error RunUpdate(const std::vector<InstanceIdent>& stopInstances, const std::vector<InstanceInfo>& startInstances)
     {
         const auto stop  = stopInstances.empty() ? Array<InstanceIdent>()
@@ -279,7 +336,7 @@ protected:
         const auto start = startInstances.empty() ? Array<InstanceInfo>()
                                                   : Array<InstanceInfo>(startInstances.data(), startInstances.size());
 
-        if (auto err = mLauncher.UpdateInstances(stop, start); !err.IsNone()) {
+        if (auto err = UpdateInstances(stop, start); !err.IsNone()) {
             return err;
         }
 
@@ -292,11 +349,16 @@ protected:
 
     const InstanceStatus* FindStatus(const InstanceIdent& instance) const
     {
-        auto it = mReceivedStatuses.FindIf([&instance](const InstanceStatus& status) {
+        return FindStatus(instance, mReceivedStatuses);
+    }
+
+    static const InstanceStatus* FindStatus(const InstanceIdent& instance, const Array<InstanceStatus>& statuses)
+    {
+        auto it = statuses.FindIf([&instance](const InstanceStatus& status) {
             return static_cast<const InstanceIdent&>(status) == instance;
         });
 
-        return it != mReceivedStatuses.end() ? &(*it) : nullptr;
+        return it != statuses.end() ? &(*it) : nullptr;
     }
 
     StaticArray<RuntimeItf*, cMaxNumNodeRuntimes> GetRuntimesArray()
@@ -327,6 +389,9 @@ protected:
     StrictMock<networkmanager::NetworkManagerMock>         mNetworkManager;
     instancestatusprovider::ListenerMock                   mStatusListener;
     InstanceStatusArray                                    mReceivedStatuses;
+    InstanceStatusArray                                    mRunStatuses;
+    std::vector<InstanceInfo>                              mRunInstances;
+    bool                                                   mRunInstancesInitialized {};
     cloudconnection::ConnectionListenerItf*                mCloudConnectionListener {};
     StrictMock<InstanceIDProviderMock>                     mInstanceIDProvider;
     StrictMock<resourcemanager::ResourceInfoProviderMock>  mResourceInfoProvider;
@@ -788,7 +853,7 @@ TEST_F(LauncherTest, InstallUpdateItemFailed)
     EXPECT_CALL(mNetworkManager, CreateInstanceNetwork).Times(1).WillOnce(Return(ErrorEnum::eNone));
     EXPECT_CALL(mNetworkManager, StartInstanceNetwork).Times(1).WillOnce(Return(ErrorEnum::eNone));
 
-    err = mLauncher.UpdateInstances({}, cInstances);
+    err = UpdateInstances({}, cInstances);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
@@ -808,7 +873,8 @@ TEST_F(LauncherTest, InstallUpdateItemFailed)
     ASSERT_TRUE(Mock::VerifyAndClearExpectations(&mImageManager));
     ASSERT_TRUE(Mock::VerifyAndClearExpectations(&mRuntime0));
 
-    EXPECT_CALL(mImageManager, InstallItem).WillOnce(Return(ErrorEnum::eNone));
+    // The running instance is kept in the desired set, so it is processed again, but not prepared again.
+    EXPECT_CALL(mImageManager, InstallItem).Times(2).WillRepeatedly(Return(ErrorEnum::eNone));
     EXPECT_CALL(mRuntime0, StartInstance)
         .Times(2)
         .WillRepeatedly(Invoke([](const InstanceInfo& instance, InstanceStatus& status) {
@@ -816,10 +882,15 @@ TEST_F(LauncherTest, InstallUpdateItemFailed)
 
             return ErrorEnum::eNone;
         }));
-    EXPECT_CALL(mNetworkManager, CreateInstanceNetwork).Times(2).WillRepeatedly(Return(ErrorEnum::eNone));
-    EXPECT_CALL(mNetworkManager, StartInstanceNetwork).Times(2).WillRepeatedly(Return(ErrorEnum::eNone));
+    EXPECT_CALL(mRuntime1, StartInstance).WillOnce(Invoke([](const InstanceInfo& instance, InstanceStatus& status) {
+        SetInstanceStatus(instance, InstanceStateEnum::eActive, status);
 
-    err = mLauncher.UpdateInstances({}, Array<InstanceInfo>(cInstanceInfos.data(), 2));
+        return ErrorEnum::eNone;
+    }));
+    EXPECT_CALL(mNetworkManager, CreateInstanceNetwork).Times(2).WillRepeatedly(Return(ErrorEnum::eNone));
+    EXPECT_CALL(mNetworkManager, StartInstanceNetwork).Times(3).WillRepeatedly(Return(ErrorEnum::eNone));
+
+    err = UpdateInstances({}, Array<InstanceInfo>(cInstanceInfos.data(), 2));
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
@@ -875,7 +946,7 @@ TEST_F(LauncherTest, InstalledItemsReadFailedAndFailedInstanceRemoved)
         return ErrorEnum::eNone;
     }));
 
-    err = mLauncher.UpdateInstances({}, cInstances);
+    err = UpdateInstances({}, cInstances);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
@@ -895,8 +966,15 @@ TEST_F(LauncherTest, InstalledItemsReadFailedAndFailedInstanceRemoved)
     EXPECT_CALL(mRuntime0, StopInstance).WillOnce(Return(ErrorEnum::eNotFound));
     EXPECT_CALL(mNetworkManager, ReleaseInstanceNetwork).WillOnce(Return(ErrorEnum::eNone));
     EXPECT_CALL(mItemStatusProvider, GetItemsStatuses).WillOnce(Return(ErrorEnum::eNone));
+    // The running instance is kept in the desired set, so it is processed again.
+    EXPECT_CALL(mImageManager, InstallItem).WillOnce(Return(ErrorEnum::eNone));
+    EXPECT_CALL(mRuntime1, StartInstance).WillOnce(Invoke([](const InstanceInfo& instance, InstanceStatus& status) {
+        SetInstanceStatus(instance, InstanceStateEnum::eActive, status);
+
+        return ErrorEnum::eNone;
+    }));
     const InstanceIdent cStopInstance = cInstanceInfos[0];
-    err                               = mLauncher.UpdateInstances(Array<InstanceIdent>(&cStopInstance, 1), {});
+    err                               = UpdateInstances(Array<InstanceIdent>(&cStopInstance, 1), {});
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
@@ -909,6 +987,108 @@ TEST_F(LauncherTest, InstalledItemsReadFailedAndFailedInstanceRemoved)
     EXPECT_CALL(mRuntime1, StopInstance).WillOnce(Return(ErrorEnum::eNone));
     err = mLauncher.Stop();
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+}
+
+TEST_F(LauncherTest, RunInstancesReturnsInitialStatuses)
+{
+    const std::vector cStoredInfos = {
+        CreateInstanceInfo("item0", 0, "1.0.0", "runtime0"),
+        CreateInstanceInfo("item1", 1, "1.0.0", "runtime0"),
+        CreateInstanceInfo("item2", 2, "1.0.0", "runtime0"),
+    };
+    auto       modifiedInfo = cStoredInfos[1];
+    const auto cNewInfo     = CreateInstanceInfo("item3", 3, "1.0.0", "runtime1");
+
+    modifiedInfo.mPriority = cStoredInfos[1].mPriority + 1;
+
+    mStorage.Init(cStoredInfos);
+
+    ExpectInstanceIDs();
+    ExpectStartStopInstances();
+
+    StartLauncher();
+    ASSERT_FALSE(HasFatalFailure());
+
+    // The instance that isn't in the desired set is stopped.
+    EXPECT_CALL(mRuntime0, StopInstance(static_cast<const InstanceIdent&>(cStoredInfos[2]), _))
+        .WillOnce(Return(ErrorEnum::eNone))
+        .RetiresOnSaturation();
+    // The modified instance is restarted.
+    EXPECT_CALL(mRuntime0, StopInstance(static_cast<const InstanceIdent&>(cStoredInfos[1]), _))
+        .WillOnce(Return(ErrorEnum::eNone))
+        .RetiresOnSaturation();
+
+    const std::vector cInstances = {cStoredInfos[0], modifiedInfo, cNewInfo};
+
+    auto err = mLauncher.RunInstances(Array<InstanceInfo>(cInstances.data(), cInstances.size()), mRunStatuses);
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    ASSERT_EQ(mRunStatuses.Size(), cInstances.size());
+
+    for (const auto& [info, state] : std::vector<std::pair<InstanceInfo, InstanceStateEnum>> {
+             {cStoredInfos[0], InstanceStateEnum::eActive},
+             {modifiedInfo, InstanceStateEnum::eActivating},
+             {cNewInfo, InstanceStateEnum::eActivating},
+         }) {
+        const auto* status = FindStatus(info, mRunStatuses);
+        ASSERT_NE(status, nullptr) << info;
+
+        EXPECT_EQ(status->mState, state) << info;
+        EXPECT_EQ(status->mRuntimeID, info.mRuntimeID) << info;
+    }
+
+    EXPECT_EQ(FindStatus(cStoredInfos[2], mRunStatuses), nullptr);
+
+    err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    ASSERT_EQ(mReceivedStatuses.Size(), cInstances.size());
+
+    for (const auto& info : cInstances) {
+        const auto* status = FindStatus(info);
+        ASSERT_NE(status, nullptr) << info;
+
+        EXPECT_EQ(status->mState, InstanceStateEnum::eActive) << info;
+    }
+
+    err = mLauncher.Stop();
+    EXPECT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+}
+
+TEST_F(LauncherTest, RunInstancesKeepsPersistentInstances)
+{
+    auto       persistentInfo = CreateInstanceInfo("component", 0, "1.0.0", "runtime1", UpdateItemTypeEnum::eComponent);
+    const auto cServiceInfo   = CreateInstanceInfo("item0", 0, "1.0.0", "runtime0");
+
+    persistentInfo.mPersistent = true;
+
+    mStorage.Init({persistentInfo, cServiceInfo});
+
+    ExpectInstanceIDs();
+    ExpectStartStopInstances();
+
+    StartLauncher();
+    ASSERT_FALSE(HasFatalFailure());
+
+    EXPECT_CALL(mRuntime0, StopInstance(static_cast<const InstanceIdent&>(cServiceInfo), _))
+        .WillOnce(Return(ErrorEnum::eNone));
+    EXPECT_CALL(mRuntime1, StopInstance).Times(0);
+
+    auto err = mLauncher.RunInstances({}, mRunStatuses);
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    ASSERT_EQ(mRunStatuses.Size(), 1);
+    EXPECT_EQ(static_cast<const InstanceIdent&>(mRunStatuses[0]), persistentInfo);
+    EXPECT_TRUE(mRunStatuses[0].mPersistent);
+
+    err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    ASSERT_EQ(mReceivedStatuses.Size(), 1);
+    EXPECT_EQ(static_cast<const InstanceIdent&>(mReceivedStatuses[0]), persistentInfo);
+
+    err = mLauncher.Stop();
+    EXPECT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 }
 
 TEST_F(LauncherTest, UpdateInstances)
@@ -981,7 +1161,7 @@ TEST_F(LauncherTest, UpdateInstances)
         return ErrorEnum::eNone;
     }));
 
-    err = mLauncher.UpdateInstances(cStopInstances, cStartInstances);
+    err = UpdateInstances(cStopInstances, cStartInstances);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
@@ -1068,7 +1248,7 @@ TEST_F(LauncherTest, UpdateInstancesRestartsInstancesWithModifiedParams)
         return ErrorEnum::eNone;
     }));
 
-    err = mLauncher.UpdateInstances({}, cStartInstances);
+    err = UpdateInstances({}, cStartInstances);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
@@ -1152,7 +1332,7 @@ TEST_F(LauncherTest, UpdateInstancesInstallsOnlyNotInstalledItems)
         return ErrorEnum::eNone;
     }));
 
-    err = mLauncher.UpdateInstances({}, cStartInstances);
+    err = UpdateInstances({}, cStartInstances);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
@@ -1219,7 +1399,7 @@ TEST_F(LauncherTest, StopCancelsItemsRequestedAfterCancel)
     EXPECT_CALL(mRuntime0, StartInstance).Times(0);
     EXPECT_CALL(mRuntime0, StopInstance).WillOnce(Return(ErrorEnum::eNone));
 
-    err = mLauncher.UpdateInstances({}, cStartInstances);
+    err = UpdateInstances({}, cStartInstances);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     launchStarted.get_future().wait();
@@ -1285,7 +1465,7 @@ TEST_F(LauncherTest, RecoversItemsOfInstancesFailedWithIntegrityError)
         return ErrorEnum::eNone;
     }));
 
-    err = mLauncher.UpdateInstances({}, cStartInstances);
+    err = UpdateInstances({}, cStartInstances);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
@@ -1325,7 +1505,7 @@ TEST_F(LauncherTest, InstancesOfNotRecoveredItemFailWithRecoveryError)
     EXPECT_CALL(mRuntime0, StartInstance).WillOnce(Return(ErrorEnum::eIntegrity));
     EXPECT_CALL(mImageManager, InstallItem).WillOnce(Return(ErrorEnum::eRuntime));
 
-    err = mLauncher.UpdateInstances({}, cStartInstances);
+    err = UpdateInstances({}, cStartInstances);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
@@ -1364,7 +1544,7 @@ TEST_F(LauncherTest, RecoversItemOncePerRequest)
     EXPECT_CALL(mRuntime0, StartInstance).Times(2).WillRepeatedly(Return(ErrorEnum::eIntegrity));
     EXPECT_CALL(mImageManager, InstallItem).WillOnce(Return(ErrorEnum::eNone));
 
-    err = mLauncher.UpdateInstances({}, cStartInstances);
+    err = UpdateInstances({}, cStartInstances);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
@@ -1401,7 +1581,7 @@ TEST_F(LauncherTest, DoesNotRecoverItemsOfInstancesFailedWithOtherErrors)
     EXPECT_CALL(mRuntime0, StartInstance).WillOnce(Return(ErrorEnum::eRuntime));
     EXPECT_CALL(mImageManager, InstallItem).Times(0);
 
-    err = mLauncher.UpdateInstances({}, cStartInstances);
+    err = UpdateInstances({}, cStartInstances);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
@@ -1506,7 +1686,7 @@ TEST_F(LauncherTest, RecoversItemWithBrokenConfigs)
         return ErrorEnum::eNone;
     }));
 
-    err = mLauncher.UpdateInstances({}, cStartInstances);
+    err = UpdateInstances({}, cStartInstances);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
@@ -1589,7 +1769,7 @@ TEST_F(LauncherTest, RecoversItemWithBrokenConfigsOncePerRequest)
             return Error(ErrorEnum::eNone);
         }));
 
-    err = mLauncher.UpdateInstances({}, cStartInstances);
+    err = UpdateInstances({}, cStartInstances);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
@@ -1678,8 +1858,8 @@ TEST_F(LauncherTest, ModuleStartRecoveryDoesNotBlockStatusesAndRequests)
     // The request received during the recovery waits for it instead of being rejected.
     EXPECT_CALL(mItemStatusProvider, GetItemsStatuses).WillOnce(Invoke(ItemsInstalled({"item0"})));
 
-    auto request = std::async(
-        std::launch::async, [this, &cStartInstances]() { return mLauncher.UpdateInstances({}, cStartInstances); });
+    auto request
+        = std::async(std::launch::async, [this, &cStartInstances]() { return UpdateInstances({}, cStartInstances); });
 
     EXPECT_EQ(request.wait_for(std::chrono::milliseconds(200)), std::future_status::timeout);
 
@@ -1746,7 +1926,7 @@ TEST_F(LauncherTest, RecoversBrokenConfigsOnModuleStart)
     // The configs are loaded, so the next request neither prepares the running instance again nor recovers the item.
     EXPECT_CALL(mItemStatusProvider, GetItemsStatuses).WillOnce(Invoke(ItemsInstalled({"item0"})));
 
-    err = mLauncher.UpdateInstances({}, cStartInstances);
+    err = UpdateInstances({}, cStartInstances);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
@@ -1787,7 +1967,7 @@ TEST_F(LauncherTest, InstallFailureKeepsRunningInstance)
             return ErrorEnum::eNone;
         }));
 
-    err = mLauncher.UpdateInstances({}, Array<InstanceInfo>(cInstanceInfos.data(), 1));
+    err = UpdateInstances({}, Array<InstanceInfo>(cInstanceInfos.data(), 1));
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
@@ -1801,7 +1981,7 @@ TEST_F(LauncherTest, InstallFailureKeepsRunningInstance)
     // The item is installed again for the new instance and fails: the running instance keeps running.
     EXPECT_CALL(mImageManager, InstallItem).WillOnce(Return(cInstallError));
 
-    err = mLauncher.UpdateInstances({}, Array<InstanceInfo>(cInstanceInfos.data(), cInstanceInfos.size()));
+    err = UpdateInstances({}, Array<InstanceInfo>(cInstanceInfos.data(), cInstanceInfos.size()));
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
@@ -1857,10 +2037,10 @@ TEST_F(LauncherTest, ParallelUpdateInstancesDoesNotInterfere)
             return ErrorEnum::eNone;
         }));
 
-    err = mLauncher.UpdateInstances({}, cStartFirstInstance);
+    err = UpdateInstances({}, cStartFirstInstance);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
-    err = mLauncher.UpdateInstances({}, cStartInstances);
+    err = UpdateInstances({}, cStartInstances);
     ASSERT_TRUE(err.Is(ErrorEnum::eWrongState)) << tests::utils::ErrorToStr(err);
 
     launchPromise.set_value();
@@ -1931,7 +2111,7 @@ TEST_F(LauncherTest, GetInstancesStatuses)
     err = mLauncher.GetInstancesStatuses(mReceivedStatuses);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
-    err = mLauncher.UpdateInstances({}, cStartInstances);
+    err = UpdateInstances({}, cStartInstances);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
@@ -1990,7 +2170,7 @@ TEST_F(LauncherTest, GetInstanceMonitoringParams)
     err = mLauncher.GetInstancesStatuses(mReceivedStatuses);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
-    err = mLauncher.UpdateInstances({}, cStartInstances);
+    err = UpdateInstances({}, cStartInstances);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
@@ -2046,7 +2226,7 @@ TEST_F(LauncherTest, GetInstanceMonitoringData)
             return ErrorEnum::eNone;
         }));
 
-    err = mLauncher.UpdateInstances({}, cStartInstances);
+    err = UpdateInstances({}, cStartInstances);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
@@ -2450,7 +2630,7 @@ TEST_F(LauncherTest, UpdateInstancesFailsOnAllocationError)
     for (size_t skip = 0; skip < 2; ++skip) {
         mAllocator.Fail(TestAllocator::cAnySize, skip);
 
-        auto err = mLauncher.UpdateInstances({}, cStartInstances);
+        auto err = UpdateInstances({}, cStartInstances);
         EXPECT_TRUE(err.Is(ErrorEnum::eNoMemory)) << tests::utils::ErrorToStr(err);
         EXPECT_EQ(mAllocator.NumFailed(), 1);
     }
@@ -2503,7 +2683,7 @@ TEST_F(LauncherTest, NodeStatusesAreNotSentOnAllocationError)
 
     mAllocator.Fail(sizeof(InstanceStatusArray));
 
-    auto err = mLauncher.UpdateInstances({}, {});
+    auto err = UpdateInstances({}, {});
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.GetInstancesStatuses(mReceivedStatuses);
@@ -2811,8 +2991,10 @@ TEST_F(LauncherTest, UpdateInstancesStartErrors)
 
             return GetTestInstanceID(instance, instanceID);
         }));
-    EXPECT_CALL(mNetworkManager, StartInstanceNetwork(String("item2_2"), _)).WillOnce(Return(ErrorEnum::eFailed));
-    EXPECT_CALL(mNetworkManager, CreateInstanceNetwork(String("item4_4"), _, _)).WillOnce(Return(ErrorEnum::eFailed));
+    // The failed instances are kept in the desired set, so they are processed again by the next request.
+    EXPECT_CALL(mNetworkManager, StartInstanceNetwork(String("item2_2"), _)).WillRepeatedly(Return(ErrorEnum::eFailed));
+    EXPECT_CALL(mNetworkManager, CreateInstanceNetwork(String("item4_4"), _, _))
+        .WillRepeatedly(Return(ErrorEnum::eFailed));
 
     auto err = RunUpdate({}, cStartInfos);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
@@ -2895,7 +3077,7 @@ TEST_F(LauncherTest, PrepareInstanceErrors)
 
         cTestCases[i].first();
 
-        auto err = RunUpdate({}, {cInstance});
+        auto err = RunOnly({cInstance});
         ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
         mStorage.SetUpdateError(ErrorEnum::eNone);
@@ -3195,7 +3377,7 @@ TEST_F(LauncherTest, PrepareInstanceFailsOnAllocationError)
 
         mAllocator.Fail(cSizes[i]);
 
-        auto err = RunUpdate({}, {cInstance});
+        auto err = RunOnly({cInstance});
         ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
         EXPECT_EQ(mAllocator.NumFailed(), 1) << "case: " << i;
@@ -3436,43 +3618,6 @@ TEST_F(LauncherTest, ItemNotFittingInstallListIsNotInstalled)
     EXPECT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 }
 
-TEST_F(LauncherTest, ModifiedInstanceIsNotStoppedWhenStopListIsFull)
-{
-    const auto                 cStoredInfo  = CreateInstanceInfo("item0", 0, "1.0.0", "runtime0");
-    auto                       modifiedInfo = cStoredInfo;
-    std::vector<InstanceIdent> stopInstances;
-
-    // The version is a part of the instance ident, so the instance is modified by another parameter.
-    modifiedInfo.mPriority = cStoredInfo.mPriority + 1;
-
-    for (size_t i = 0; i < cMaxNumInstances; ++i) {
-        stopInstances.push_back(CreateInstanceInfo("unknown", i, "1.0.0", "runtime0"));
-    }
-
-    mStorage.Init({cStoredInfo});
-
-    ExpectStartStopInstances();
-
-    StartLauncher();
-    ASSERT_FALSE(HasFatalFailure());
-
-    // The modified instance can't be added to the full stop list, so it is not stopped.
-    EXPECT_CALL(mRuntime0, StopInstance).Times(0);
-    EXPECT_CALL(mImageManager, RemoveItem).Times(0);
-
-    auto err = RunUpdate(stopInstances, {modifiedInfo});
-    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
-
-    ASSERT_EQ(mReceivedStatuses.Size(), 1);
-    EXPECT_EQ(mReceivedStatuses[0].mState, InstanceStateEnum::eActive);
-    EXPECT_EQ(mReceivedStatuses[0].mVersion, "1.0.0");
-
-    EXPECT_CALL(mRuntime0, StopInstance).WillRepeatedly(Return(ErrorEnum::eNone));
-
-    err = mLauncher.Stop();
-    EXPECT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
-}
-
 TEST_F(LauncherTest, InstanceFailsOnTooManyNetworkHosts)
 {
     const auto cInstance  = CreateInstanceInfo("item0", 0, "1.0.0", "runtime0");
@@ -3696,8 +3841,10 @@ TEST_F(LauncherTest, StartFailsOnUpdateInstancesAllocationError)
 
 TEST_F(LauncherTest, InstanceIsNotAddedWhenInstancesAreFull)
 {
-    const auto                cStoredInfo = CreateInstanceInfo("item0", 0, "1.0.0", "runtime0");
+    auto                      cStoredInfo = CreateInstanceInfo("item0", 0, "1.0.0", "runtime0");
     std::vector<InstanceInfo> startInfos;
+
+    cStoredInfo.mPersistent = true;
 
     for (size_t i = 0; i < cMaxNumInstances; ++i) {
         startInfos.push_back(CreateInstanceInfo("component", i, "1.0.0", "runtime1", UpdateItemTypeEnum::eComponent));
@@ -3711,10 +3858,19 @@ TEST_F(LauncherTest, InstanceIsNotAddedWhenInstancesAreFull)
     StartLauncher();
     ASSERT_FALSE(HasFatalFailure());
 
-    // The stored instance is kept running, so the last requested instance doesn't fit the instances list.
+    // The persistent stored instance is kept running, so the last requested instance doesn't fit the instances list.
     EXPECT_CALL(mRuntime1, StartInstance).Times(cMaxNumInstances - 1);
 
-    auto err = RunUpdate({}, startInfos);
+    auto err = mLauncher.RunInstances(Array<InstanceInfo>(startInfos.data(), startInfos.size()), mRunStatuses);
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    EXPECT_EQ(mRunStatuses.Size(), cMaxNumInstances);
+    EXPECT_EQ(FindStatus(cStoredInfo, mRunStatuses), &mRunStatuses[0]);
+
+    err = mSender.WaitStatuses(mReceivedStatuses, cWaitTimeout);
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    err = mLauncher.GetInstancesStatuses(mReceivedStatuses);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     ASSERT_EQ(mReceivedStatuses.Size(), cMaxNumInstances);
@@ -3862,7 +4018,7 @@ TEST_F(LauncherTest, StopCancelsInstallsUntilTheyReturn)
     EXPECT_CALL(mRuntime0, StartInstance).Times(0);
     EXPECT_CALL(mRuntime0, StopInstance).WillOnce(Return(ErrorEnum::eNone));
 
-    auto err = mLauncher.UpdateInstances({}, Array<InstanceInfo>(&cInstance, 1));
+    auto err = UpdateInstances({}, Array<InstanceInfo>(&cInstance, 1));
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     installStarted.get_future().wait();
