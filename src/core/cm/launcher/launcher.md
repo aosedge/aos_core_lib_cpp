@@ -156,6 +156,10 @@ The launcher stores it in `InstanceInfo` and resolves the image index through
 
 This function is blocked till all update instances requests are confirmed or fail.
 
+For each node the launcher sends the full desired set of the node instances with the synchronous
+`InstanceRunnerItf::RunInstances` call. The node accepts the request and returns the initial instances statuses that
+replace the node running instances. Further state changes are reported asynchronously.
+
 ```mermaid
 sequenceDiagram
     participant updatemanager
@@ -167,8 +171,9 @@ sequenceDiagram
     updatemanager ->>+ launcher: RunInstances
     launcher -->> launcher: Schedule and prepared instances
 
-    loop Update instances on all nodes
-        launcher ->> smcontroller: UpdateInstances
+    loop Run instances on all nodes
+        launcher ->>+ smcontroller: RunInstances
+        smcontroller -->>- launcher: initial instances statuses
     end
 
     loop Receive instances statuses
@@ -203,6 +208,10 @@ Request to rebalance instances. It may occur due to CPU or memory usage is highe
 node parameters, resources are changed.
 
 This function is blocked till all update instances requests are confirmed or fail.
+
+For each node the launcher sends the full desired set of the node instances with the synchronous
+`InstanceRunnerItf::RunInstances` call. The node accepts the request and returns the initial instances statuses that
+replace the node running instances. Further state changes are reported asynchronously.
 
 ## aos::cm::launcher::StatusNotifierItf
 
@@ -393,7 +402,7 @@ The system depends on several external interfaces that provide essential functio
 - `ImageInfoProviderItf` - Retrieves service configurations and image information
 - `ResourceManagerItf` - Provides node configurations and resource information
 - `NodeInfoProviderItf` - Provides information about available nodes
-- `InstanceRunnerItf` - Starts/stops instances across nodes
+- `InstanceRunnerItf` - Runs the desired set of instances on nodes
 - `MonitoringProviderItf` - Provides monitoring data for nodes and instances
 - `NetworkManagerItf` - Manages network parameters for service instances
 

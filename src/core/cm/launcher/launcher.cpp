@@ -486,11 +486,11 @@ void Launcher::ProcessUpdate()
 
         bool doRebalance = ProcessRebalanceRequests();
 
-        // On override env vars change resend all nodes;
-        bool forceRestart = ProcessOverrideEnvVarsChange();
+        // On override env vars change resend all nodes: the nodes restart the instances with changed env vars.
+        bool forceResend = ProcessOverrideEnvVarsChange();
 
         // Resend instances.
-        ResendUpdatedNodesInstances(updateLock, doRebalance, forceRestart);
+        ResendUpdatedNodesInstances(updateLock, doRebalance, forceResend);
 
         // Rebalance.
         if (doRebalance) {
@@ -568,15 +568,15 @@ bool Launcher::ProcessOverrideEnvVarsChange()
     return true;
 }
 
-void Launcher::ResendUpdatedNodesInstances(UniqueLock<Mutex>& lock, bool doRebalance, bool forceRestart)
+void Launcher::ResendUpdatedNodesInstances(UniqueLock<Mutex>& lock, bool doRebalance, bool forceResend)
 {
     if (mUpdatedNodes.IsEmpty()) {
         return;
     }
 
     if (!doRebalance) {
-        if (auto err = mNodeManager.ResendInstances(lock, mUpdatedNodes, mInstanceManager.GetActiveInstances(),
-                mInstanceManager.GetRunningInstances(), forceRestart);
+        if (auto err = mNodeManager.ResendInstances(
+                lock, mUpdatedNodes, mInstanceManager.GetActiveInstances(), mInstanceManager, forceResend);
             !err.IsNone()) {
             LOG_ERR() << "Failed to resend instances" << Log::Field(AOS_ERROR_WRAP(err));
         }

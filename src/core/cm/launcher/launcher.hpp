@@ -151,7 +151,7 @@ private:
     void WaitProcessUpdates();
     bool ProcessRebalanceRequests();
     bool ProcessOverrideEnvVarsChange();
-    void ResendUpdatedNodesInstances(UniqueLock<Mutex>& lock, bool doRebalance, bool forceRestart);
+    void ResendUpdatedNodesInstances(UniqueLock<Mutex>& lock, bool doRebalance, bool forceResend);
     void WaitAllNodesConnected(UniqueLock<Mutex>& lock);
 
     void ProcessNotScheduledInstances();

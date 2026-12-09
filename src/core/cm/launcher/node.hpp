@@ -137,22 +137,22 @@ public:
      * Sends scheduled instances to node.
      *
      * @param scheduledInstances scheduled instances.
-     * @param runningInstances running instances.
+     * @param[out] statuses initial node instances statuses.
      * @return Error.
      */
-    Error SendScheduledInstances(
-        const Array<SharedPtr<Instance>>& scheduledInstances, const Array<InstanceStatus>& runningInstances);
+    Error SendScheduledInstances(const Array<SharedPtr<Instance>>& scheduledInstances, Array<InstanceStatus>& statuses);
 
     /**
-     * Resends instances to node.
+     * Resends instances to node if the node instances differ from the active ones.
      *
-     * @param scheduledInstances scheduled instances.
+     * @param activeInstances active instances.
      * @param runningInstances running instances.
-     * @param forceRestart force restart instances.
-     * @return Error.
+     * @param forceResend resend instances even if they don't differ.
+     * @param[out] statuses initial node instances statuses.
+     * @return RetWithError<bool> true if instances are sent.
      */
-    RetWithError<bool> ResendInstances(const Array<SharedPtr<Instance>>& scheduledInstances,
-        const Array<InstanceStatus>& runningInstances, bool forceRestart);
+    RetWithError<bool> ResendInstances(const Array<SharedPtr<Instance>>& activeInstances,
+        const Array<InstanceStatus>& runningInstances, bool forceResend, Array<InstanceStatus>& statuses);
 
     /**
      * Checks whether max number of instances is reached.
@@ -190,7 +190,7 @@ private:
     size_t* GetPtrToAvailableRAM(const String& runtimeID);
     size_t* GetPtrToMaxNumInstances(const String& runtimeID);
 
-    void Convert(const InstanceStatus& status, aos::InstanceInfo& info) const;
+    Error RunInstances(const Array<SharedPtr<Instance>>& instances, Array<InstanceStatus>& statuses);
 
     unitconfig::NodeConfigProviderItf* mNodeConfigProvider {};
     InstanceRunnerItf*                 mInstanceRunner {};
