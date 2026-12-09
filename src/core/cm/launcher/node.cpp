@@ -243,75 +243,16 @@ Error Node::ReserveResources(const InstanceIdent& instanceIdent, const String& r
 }
 
 Error Node::SendScheduledInstances(
-    const Array<SharedPtr<Instance>>& scheduledInstances, const Array<InstanceStatus>& runningInstances)
+    const Array<SharedPtr<Instance>>& scheduledInstances, Array<InstanceStatus>& statuses)
 {
-    auto stopInstances = MakeUnique<StaticArray<aos::InstanceInfo, cMaxNumInstances>>(mAllocator);
-    if (!stopInstances) {
-        return AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
-    }
-
-    auto startInstances = MakeUnique<StaticArray<aos::InstanceInfo, cMaxNumInstances>>(mAllocator);
-    if (!startInstances) {
-        return AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
-    }
-
-    for (const auto& status : FilterActiveNodeInstances(runningInstances, mInfo.mNodeID)) {
-        // Check if the instance is scheduled on this node (ident, runtime and node must match).
-        auto isScheduled = scheduledInstances.ContainsIf([&status, this](const SharedPtr<Instance>& item) {
-            return static_cast<const InstanceIdent&>(status) == item->GetInfo().mInstanceIdent
-                && status.mRuntimeID == item->GetInfo().mRuntimeID && item->GetInfo().mNodeID == mInfo.mNodeID;
-        });
-
-        if (!isScheduled) {
-            if (auto err = stopInstances->EmplaceBack(); !err.IsNone()) {
-                return AOS_ERROR_WRAP(err);
-            }
-
-            Convert(status, stopInstances->Back());
-        }
-    }
-
-    for (const auto& instance : FilterByNode(scheduledInstances, mInfo.mNodeID)) {
-        if (auto err = startInstances->PushBack(instance->GetSMInfo()); !err.IsNone()) {
-            return AOS_ERROR_WRAP(err);
-        }
-    }
-
-    LOG_INF() << "Update node instances" << Log::Field("nodeID", mInfo.mNodeID)
-              << Log::Field("stopInstances", stopInstances->Size())
-              << Log::Field("startInstances", startInstances->Size());
-
-    for (const auto& instance : *stopInstances) {
-        LOG_INF() << "Update node stop instance" << Log::Field("instance", static_cast<const InstanceIdent&>(instance))
-                  << Log::Field("runtimeID", instance.mRuntimeID);
-    }
-
-    for (const auto& instance : *startInstances) {
-        LOG_INF() << "Update node start instance" << Log::Field("instance", static_cast<const InstanceIdent&>(instance))
-                  << Log::Field("runtimeID", instance.mRuntimeID);
-    }
-
-    if (auto err = mInstanceRunner->UpdateInstances(mInfo.mNodeID, *stopInstances, *startInstances); !err.IsNone()) {
-        return AOS_ERROR_WRAP(err);
-    }
-
-    return ErrorEnum::eNone;
+    return RunInstances(scheduledInstances, statuses);
 }
 
-RetWithError<bool> Node::ResendInstances(
-    const Array<SharedPtr<Instance>>& activeInstances, const Array<InstanceStatus>& runningInstances, bool forceRestart)
+RetWithError<bool> Node::ResendInstances(const Array<SharedPtr<Instance>>& activeInstances,
+    const Array<InstanceStatus>& runningInstances, bool forceResend, Array<InstanceStatus>& statuses)
 {
-    auto stopInstances = MakeUnique<StaticArray<aos::InstanceInfo, cMaxNumInstances>>(mAllocator);
-    if (!stopInstances) {
-        return {false, AOS_ERROR_WRAP(ErrorEnum::eNoMemory)};
-    }
-
-    auto startInstances = MakeUnique<StaticArray<aos::InstanceInfo, cMaxNumInstances>>(mAllocator);
-    if (!startInstances) {
-        return {false, AOS_ERROR_WRAP(ErrorEnum::eNoMemory)};
-    }
-
     size_t runningNodeInstances = 0;
+    bool   isChanged            = false;
 
     for (const auto& status : FilterActiveNodeInstances(runningInstances, mInfo.mNodeID)) {
         runningNodeInstances++;
@@ -321,43 +262,28 @@ RetWithError<bool> Node::ResendInstances(
                 && status.mRuntimeID == item->GetInfo().mRuntimeID;
         });
 
-        if (!isActive || forceRestart) {
-            if (auto err = stopInstances->EmplaceBack(); !err.IsNone()) {
-                return {false, AOS_ERROR_WRAP(err)};
-            }
-
-            Convert(status, stopInstances->Back());
+        if (!isActive) {
+            isChanged = true;
         }
     }
 
+    size_t activeNodeInstances = 0;
+
     for (const auto& instance : FilterByNode(activeInstances, mInfo.mNodeID)) {
-        if (auto err = startInstances->PushBack(instance->GetSMInfo()); !err.IsNone()) {
-            return {false, AOS_ERROR_WRAP(err)};
-        }
+        (void)instance;
+
+        activeNodeInstances++;
     }
 
     // Instance list didn't change, skip update.
-    if (stopInstances->IsEmpty() && startInstances->Size() == runningNodeInstances) {
+    if (!forceResend && !isChanged && activeNodeInstances == runningNodeInstances) {
         return {false, ErrorEnum::eNone};
     }
 
-    // Send request to node.
-    LOG_INF() << "Resend instance update" << Log::Field("nodeID", mInfo.mNodeID)
-              << Log::Field("stopInstances", stopInstances->Size())
-              << Log::Field("startInstances", startInstances->Size());
+    LOG_INF() << "Resend node instances" << Log::Field("nodeID", mInfo.mNodeID);
 
-    for (const auto& instance : *stopInstances) {
-        LOG_INF() << "Update node stop instance" << Log::Field("instance", static_cast<const InstanceIdent&>(instance))
-                  << Log::Field("runtimeID", instance.mRuntimeID);
-    }
-
-    for (const auto& instance : *startInstances) {
-        LOG_INF() << "Update node start instance" << Log::Field("instance", static_cast<const InstanceIdent&>(instance))
-                  << Log::Field("runtimeID", instance.mRuntimeID);
-    }
-
-    if (auto err = mInstanceRunner->UpdateInstances(mInfo.mNodeID, *stopInstances, *startInstances); !err.IsNone()) {
-        return {false, AOS_ERROR_WRAP(err)};
+    if (auto err = RunInstances(activeInstances, statuses); !err.IsNone()) {
+        return {false, err};
     }
 
     return {true, ErrorEnum::eNone};
@@ -485,11 +411,34 @@ size_t* Node::GetPtrToMaxNumInstances(const String& runtimeID)
     return &mMaxInstances.Find(runtimeID)->mSecond;
 }
 
-void Node::Convert(const InstanceStatus& status, aos::InstanceInfo& info) const
+Error Node::RunInstances(const Array<SharedPtr<Instance>>& instances, Array<InstanceStatus>& statuses)
 {
-    static_cast<InstanceIdent&>(info) = static_cast<const InstanceIdent&>(status);
-    info.mRuntimeID                   = status.mRuntimeID;
-    info.mPersistent                  = status.mPersistent;
+    auto nodeInstances = MakeUnique<StaticArray<aos::InstanceInfo, cMaxNumInstances>>(mAllocator);
+    if (!nodeInstances) {
+        return AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
+    }
+
+    for (const auto& instance : FilterByNode(instances, mInfo.mNodeID)) {
+        if (auto err = nodeInstances->PushBack(instance->GetSMInfo()); !err.IsNone()) {
+            return AOS_ERROR_WRAP(err);
+        }
+    }
+
+    LOG_INF() << "Run node instances" << Log::Field("nodeID", mInfo.mNodeID)
+              << Log::Field("instances", nodeInstances->Size());
+
+    for (const auto& instance : *nodeInstances) {
+        LOG_INF() << "Run node instance" << Log::Field("instance", static_cast<const InstanceIdent&>(instance))
+                  << Log::Field("runtimeID", instance.mRuntimeID);
+    }
+
+    statuses.Clear();
+
+    if (auto err = mInstanceRunner->RunInstances(mInfo.mNodeID, *nodeInstances, statuses); !err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    return ErrorEnum::eNone;
 }
 
 } // namespace aos::cm::launcher

@@ -7,6 +7,7 @@
 #ifndef AOS_CM_LAUNCHER_STUBS_INSTANCERUNNERSTUB_HPP_
 #define AOS_CM_LAUNCHER_STUBS_INSTANCERUNNERSTUB_HPP_
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <condition_variable>
@@ -28,13 +29,9 @@ namespace aos::cm::launcher {
 class InstanceRunnerStub : public InstanceRunnerItf {
 public:
     struct NodeRunRequest {
-        std::vector<aos::InstanceInfo> mStopInstances;
-        std::vector<aos::InstanceInfo> mStartInstances;
+        std::vector<aos::InstanceInfo> mInstances;
 
-        bool operator==(const NodeRunRequest& other) const
-        {
-            return mStopInstances == other.mStopInstances && mStartInstances == other.mStartInstances;
-        }
+        bool operator==(const NodeRunRequest& other) const { return mInstances == other.mInstances; }
 
         bool operator!=(const NodeRunRequest& other) const { return !(*this == other); }
     };
@@ -43,11 +40,29 @@ public:
         aos::InstanceStateEnum initialState = aos::InstanceStateEnum::eActivating)
     {
         mNodeInstances.clear();
+        mNodeStatuses.clear();
         mInstanceStatuses.clear();
         mPersistentComponents.clear();
         mAutoUpdateStatuses = autoUpdateStatuses;
         mStatusReceiver     = &statusReceiver;
         mInitialState       = initialState;
+    }
+
+    ~InstanceRunnerStub() { JoinThreads(); }
+
+    void JoinThreads()
+    {
+        std::vector<std::thread> threads;
+
+        {
+            std::lock_guard lock {mThreadsMutex};
+
+            threads.swap(mThreads);
+        }
+
+        for (auto& thread : threads) {
+            thread.join();
+        }
     }
 
     const std::map<std::string, NodeRunRequest>& GetRunRequests() const { return mNodeInstances; }
@@ -91,39 +106,33 @@ public:
     MOCK_METHOD(void, OnRunRequest, ());
 
     // InstanceRunnerItf
-    Error UpdateInstances(const String& nodeID, const Array<aos::InstanceInfo>& stopInstances,
-        const Array<aos::InstanceInfo>& startInstances) override
+    Error RunInstances(
+        const String& nodeID, const Array<aos::InstanceInfo>& instances, Array<InstanceStatus>& runStatuses) override
     {
         {
             std::lock_guard lock {mMutex};
 
             // Update the map with nodeID -> node run request
             NodeRunRequest& nodeRequest = mNodeInstances[nodeID.CStr()];
-            nodeRequest.mStopInstances.clear();
-            nodeRequest.mStartInstances.clear();
-
-            for (const auto& inst : stopInstances) {
-                nodeRequest.mStopInstances.push_back(inst);
-            }
-
-            for (const auto& inst : startInstances) {
-                nodeRequest.mStartInstances.push_back(inst);
-            }
+            nodeRequest.mInstances.assign(instances.begin(), instances.end());
 
             mRunRequestsCondVar.notify_all();
         }
 
+        runStatuses.Clear();
+
         if (mStatusReceiver != nullptr) {
             std::shared_ptr<std::vector<InstanceStatus>> statuses;
+            std::vector<InstanceStatus>                  initialStatuses;
 
             {
                 std::lock_guard lock {mMutex};
 
                 if (mAutoUpdateStatuses) {
                     mInstanceStatuses.clear();
-                    mInstanceStatuses.reserve(startInstances.Size() + mPersistentComponents.size());
+                    mInstanceStatuses.reserve(instances.Size() + mPersistentComponents.size());
 
-                    for (const auto& inst : startInstances) {
+                    for (const auto& inst : instances) {
                         InstanceStatus status;
 
                         static_cast<InstanceIdent&>(status) = static_cast<const InstanceIdent&>(inst);
@@ -144,20 +153,61 @@ public:
                 }
 
                 statuses = std::make_shared<std::vector<InstanceStatus>>(mInstanceStatuses);
+
+                initialStatuses = mAutoUpdateStatuses ? GetInitialStatuses(nodeID.CStr(), *statuses) : *statuses;
+                mNodeStatuses[nodeID.CStr()] = *statuses;
+            }
+
+            // As SM does, return the last reported statuses for unchanged instances and activating state for new or
+            // changed ones. The final statuses are reported asynchronously.
+            for (const auto& status : initialStatuses) {
+                if (auto err = runStatuses.PushBack(status); !err.IsNone()) {
+                    return err;
+                }
             }
 
             OnRunRequest();
 
-            std::thread([receiver = mStatusReceiver, nodeID, statuses]() mutable {
+            std::lock_guard lock {mThreadsMutex};
+
+            mThreads.emplace_back([receiver = mStatusReceiver, nodeID, statuses]() mutable {
                 Array<InstanceStatus> arr(statuses->data(), statuses->size());
                 receiver->OnNodeInstancesStatusesReceived(nodeID, arr);
-            }).detach();
+            });
         }
 
         return ErrorEnum::eNone;
     }
 
 private:
+    std::vector<InstanceStatus> GetInitialStatuses(
+        const std::string& nodeID, const std::vector<InstanceStatus>& statuses) const
+    {
+        std::vector<InstanceStatus> result;
+
+        const auto  it           = mNodeStatuses.find(nodeID);
+        const auto* lastStatuses = it != mNodeStatuses.end() ? &it->second : nullptr;
+
+        for (auto status : statuses) {
+            if (!status.mPersistent) {
+                bool unchanged = lastStatuses != nullptr
+                    && std::any_of(lastStatuses->begin(), lastStatuses->end(), [&status](const InstanceStatus& last) {
+                           return static_cast<const InstanceIdent&>(last) == static_cast<const InstanceIdent&>(status)
+                               && last.mRuntimeID == status.mRuntimeID
+                               && last.mManifestDigest == status.mManifestDigest;
+                       });
+
+                if (!unchanged) {
+                    status.mState = aos::InstanceStateEnum::eActivating;
+                }
+            }
+
+            result.push_back(status);
+        }
+
+        return result;
+    }
+
     void ConvertEnvVarsToStatuses(const aos::EnvVarArray& envVars, aos::EnvVarStatusArray& envVarsStatuses) const
     {
         envVarsStatuses.Clear();
@@ -175,10 +225,13 @@ private:
     }
 
     mutable std::mutex              mMutex;
+    std::mutex                      mThreadsMutex;
+    std::vector<std::thread>        mThreads;
     mutable std::condition_variable mRunRequestsCondVar;
 
-    std::map<std::string, NodeRunRequest> mNodeInstances {};
-    InstanceStatusReceiverItf*            mStatusReceiver {};
+    std::map<std::string, NodeRunRequest>              mNodeInstances {};
+    std::map<std::string, std::vector<InstanceStatus>> mNodeStatuses {};
+    InstanceStatusReceiverItf*                         mStatusReceiver {};
 
     bool                        mAutoUpdateStatuses {true};
     std::vector<InstanceStatus> mInstanceStatuses {};
