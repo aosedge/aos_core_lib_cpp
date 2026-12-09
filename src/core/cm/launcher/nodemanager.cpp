@@ -245,18 +245,27 @@ Error NodeManager::ApplyOverrideEnvVars(const Array<SharedPtr<Instance>>& instan
     return firstErr;
 }
 
-Error NodeManager::SendScheduledInstances(UniqueLock<Mutex>& lock, const Array<SharedPtr<Instance>>& scheduledInstances,
-    const Array<InstanceStatus>& runningInstances)
+Error NodeManager::SendScheduledInstances(
+    UniqueLock<Mutex>& lock, const Array<SharedPtr<Instance>>& scheduledInstances, InstanceManager& instanceManager)
 {
     Error firstErr;
     if (auto err = ApplyOverrideEnvVars(scheduledInstances); !err.IsNone()) {
         return err;
     }
 
+    auto statuses = MakeUnique<InstanceStatusArray>(mAllocator);
+    if (!statuses) {
+        return AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
+    }
+
     // Send to all connected nodes, including paused ones. Paused nodes are excluded from scheduling,
-    // so this results in stop requests for their currently running instances.
+    // so this results in stopping their currently running instances.
     for (auto& node : FilterConnectedNodes(mNodes)) {
-        auto err = node.SendScheduledInstances(scheduledInstances, runningInstances);
+        auto err = node.SendScheduledInstances(scheduledInstances, *statuses);
+        if (err.IsNone()) {
+            err = instanceManager.UpdateRunningInstances(node.GetInfo().mNodeID, *statuses);
+        }
+
         if (!err.IsNone()) {
             LOG_ERR() << "Can't send instance update" << Log::Field("nodeID", node.GetInfo().mNodeID)
                       << Log::Field(err);
@@ -292,11 +301,16 @@ Error NodeManager::SendScheduledInstances(UniqueLock<Mutex>& lock, const Array<S
 }
 
 Error NodeManager::ResendInstances(UniqueLock<Mutex>& lock, const Array<StaticString<cIDLen>>& updatedNodes,
-    const Array<SharedPtr<Instance>>& activeInstances, const Array<InstanceStatus>& runningInstances, bool forceRestart)
+    const Array<SharedPtr<Instance>>& activeInstances, InstanceManager& instanceManager, bool forceResend)
 {
     Error firstErr;
     if (auto err = ApplyOverrideEnvVars(activeInstances); !err.IsNone()) {
         return err;
+    }
+
+    auto statuses = MakeUnique<InstanceStatusArray>(mAllocator);
+    if (!statuses) {
+        return AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
     }
 
     mNodesExpectedToSendStatus.Clear();
@@ -307,7 +321,12 @@ Error NodeManager::ResendInstances(UniqueLock<Mutex>& lock, const Array<StaticSt
             continue;
         }
 
-        auto [isRequestSent, sendErr] = node.ResendInstances(activeInstances, runningInstances, forceRestart);
+        auto [isRequestSent, sendErr]
+            = node.ResendInstances(activeInstances, instanceManager.GetRunningInstances(), forceResend, *statuses);
+        if (sendErr.IsNone() && isRequestSent) {
+            sendErr = instanceManager.UpdateRunningInstances(node.GetInfo().mNodeID, *statuses);
+        }
+
         if (!sendErr.IsNone()) {
             LOG_ERR() << "Can't send instance update" << Log::Field("nodeID", node.GetInfo().mNodeID)
                       << Log::Field(sendErr);

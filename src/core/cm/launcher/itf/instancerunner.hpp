@@ -26,15 +26,18 @@ public:
     virtual ~InstanceRunnerItf() = default;
 
     /**
-     * Updates instances on specified node.
+     * Runs the desired set of instances on specified node.
+     *
+     * The call is synchronous: it returns when the node accepts the request. The node processes the instances
+     * asynchronously and reports their further state changes by instance statuses.
      *
      * @param nodeID node ID.
-     * @param stopInstances instance list to stop.
-     * @param startInstances instance list to start.
+     * @param instances desired set of node instances.
+     * @param[out] statuses initial node instances statuses.
      * @return Error.
      */
-    virtual Error UpdateInstances(const String& nodeID, const Array<aos::InstanceInfo>& stopInstances,
-        const Array<aos::InstanceInfo>& startInstances)
+    virtual Error RunInstances(
+        const String& nodeID, const Array<aos::InstanceInfo>& instances, Array<InstanceStatus>& statuses)
         = 0;
 };
 

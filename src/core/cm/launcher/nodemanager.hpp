@@ -12,6 +12,7 @@
 #include <core/common/tools/memory.hpp>
 #include <core/common/tools/thread.hpp>
 
+#include "instancemanager.hpp"
 #include "node.hpp"
 #include "overrideenvvarsprocessor.hpp"
 
@@ -120,27 +121,30 @@ public:
     /**
      * Sends scheduled instances to nodes and waits for instance statuses from them.
      *
+     * The initial node instances statuses returned by the nodes are set as their running instances.
+     *
      * @param lock mutex lock.
      * @param scheduledInstances scheduled instances.
-     * @param runningInstances running instances.
+     * @param instanceManager instance manager.
      * @return Error.
      */
     Error SendScheduledInstances(UniqueLock<Mutex>& lock, const Array<SharedPtr<Instance>>& scheduledInstances,
-        const Array<InstanceStatus>& runningInstances);
+        InstanceManager& instanceManager);
 
     /**
      * Resends instances to nodes and waits for instance statuses from them.
      *
+     * The initial node instances statuses returned by the nodes are set as their running instances.
+     *
      * @param lock mutex lock.
      * @param updatedNodes updated nodes.
      * @param activeInstances active instances.
-     * @param runningInstances running instances.
-     * @param forceRestart force restart instances.
+     * @param instanceManager instance manager.
+     * @param forceResend resend instances even if they don't differ.
      * @return Error.
      */
     Error ResendInstances(UniqueLock<Mutex>& lock, const Array<StaticString<cIDLen>>& updatedNodes,
-        const Array<SharedPtr<Instance>>& activeInstances, const Array<InstanceStatus>& runningInstances,
-        bool forceRestart = false);
+        const Array<SharedPtr<Instance>>& activeInstances, InstanceManager& instanceManager, bool forceResend = false);
 
 private:
     static constexpr auto cStatusUpdateTimeout = Time::cMinutes * 10;
