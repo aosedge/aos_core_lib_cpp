@@ -84,14 +84,13 @@ public:
     Error Stop();
 
     /**
-     * Update running instances.
+     * Runs the desired set of node instances.
      *
-     * @param stopInstances instances to stop.
-     * @param startInstances instances to start.
+     * @param instances desired set of node instances.
+     * @param[out] statuses initial node instances statuses.
      * @return Error.
      */
-    Error UpdateInstances(
-        const Array<InstanceIdent>& stopInstances, const Array<InstanceInfo>& startInstances) override;
+    Error RunInstances(const Array<InstanceInfo>& instances, Array<InstanceStatus>& statuses) override;
 
     /**
      * Receives instances statuses.
@@ -193,7 +192,10 @@ private:
     void  HandleOfflineTTLs();
     Error LoadInstanceData(InstanceData& instanceData);
     Error HandleComponentStatus(const aos::InstanceStatus& status);
-    void  UpdateInstancesImpl(Array<InstanceIdent>& stopInstances, const Array<InstanceInfo>& startInstances);
+    Error GetStopInstances(const Array<InstanceInfo>& instances, Array<InstanceIdent>& stopInstances) const;
+    Error GetRunInstancesStatuses(const Array<InstanceInfo>& instances, const Array<InstanceIdent>& stopInstances,
+        Array<InstanceStatus>& statuses) const;
+    void  RunInstancesImpl(Array<InstanceIdent>& stopInstances, const Array<InstanceInfo>& startInstances);
     void  StopInstances(const Array<InstanceIdent>& stopInstances);
     Error AddStopInstanceTask(InstanceData& instanceData);
     void  StopNetworks(const Array<InstanceIdent>& stopInstances);

@@ -111,7 +111,12 @@ Error Launcher::Start()
         OnDisconnect();
     }
 
-    if (auto err = UpdateInstances({}, *storedInstances); !err.IsNone()) {
+    auto statuses = MakeUnique<InstanceStatusArray>(mAllocator);
+    if (!statuses) {
+        return AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
+    }
+
+    if (auto err = RunInstances(*storedInstances, *statuses); !err.IsNone()) {
         return AOS_ERROR_WRAP(err);
     }
 
@@ -184,7 +189,7 @@ Error Launcher::Stop()
     return stopErr;
 }
 
-Error Launcher::UpdateInstances(const Array<InstanceIdent>& stopInstances, const Array<InstanceInfo>& startInstances)
+Error Launcher::RunInstances(const Array<InstanceInfo>& instances, Array<InstanceStatus>& statuses)
 {
     auto err = StartLaunch();
     if (!err.IsNone()) {
@@ -202,22 +207,34 @@ Error Launcher::UpdateInstances(const Array<InstanceIdent>& stopInstances, const
         LOG_ERR() << "Can't join launcher thread" << Log::Field(AOS_ERROR_WRAP(joinErr));
     }
 
-    auto stop = MakeShared<StaticArray<InstanceIdent, cMaxNumInstances>>(mAllocator, stopInstances);
+    auto stop = MakeShared<StaticArray<InstanceIdent, cMaxNumInstances>>(mAllocator);
     if (!stop) {
         err = AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
 
         return err;
     }
 
-    auto start = MakeShared<InstanceInfoArray>(mAllocator, startInstances);
+    auto start = MakeShared<InstanceInfoArray>(mAllocator, instances);
     if (!start) {
         err = AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
 
         return err;
     }
 
+    {
+        LockGuard lock {mMutex};
+
+        if (err = GetStopInstances(instances, *stop); !err.IsNone()) {
+            return err;
+        }
+
+        if (err = GetRunInstancesStatuses(instances, *stop, statuses); !err.IsNone()) {
+            return err;
+        }
+    }
+
     err = mThread.Run([this, stop, start](void*) {
-        UpdateInstancesImpl(*stop, *start);
+        RunInstancesImpl(*stop, *start);
         FinishLaunch();
     });
     if (!err.IsNone()) {
@@ -703,9 +720,87 @@ Error Launcher::LoadInstanceData(InstanceData& instanceData)
     return ErrorEnum::eNone;
 }
 
-void Launcher::UpdateInstancesImpl(Array<InstanceIdent>& stopInstances, const Array<InstanceInfo>& startInstances)
+Error Launcher::GetStopInstances(const Array<InstanceInfo>& instances, Array<InstanceIdent>& stopInstances) const
 {
-    LOG_INF() << "[profiling] Update instances begin" << Log::Field("stopCount", stopInstances.Size())
+    for (const auto& instance : mInstances) {
+        // Persistent instances are managed by their runtimes: they are kept when they aren't in the desired set.
+        if (instance.mInfo.mPersistent) {
+            continue;
+        }
+
+        if (instances.ContainsIf([&instance](const InstanceInfo& info) {
+                return static_cast<const InstanceIdent&>(info) == static_cast<const InstanceIdent&>(instance.mInfo);
+            })) {
+            continue;
+        }
+
+        if (auto err = stopInstances.EmplaceBack(static_cast<const InstanceIdent&>(instance.mInfo)); !err.IsNone()) {
+            return AOS_ERROR_WRAP(err);
+        }
+    }
+
+    return ErrorEnum::eNone;
+}
+
+Error Launcher::GetRunInstancesStatuses(const Array<InstanceInfo>& instances, const Array<InstanceIdent>& stopInstances,
+    Array<InstanceStatus>& statuses) const
+{
+    statuses.Clear();
+
+    // Instances that are kept: unchanged instances keep their status, modified ones are restarted.
+    for (const auto& instance : mInstances) {
+        if (stopInstances.Contains(static_cast<const InstanceIdent&>(instance.mInfo))) {
+            continue;
+        }
+
+        if (auto err = statuses.EmplaceBack(instance.mStatus); !err.IsNone()) {
+            return AOS_ERROR_WRAP(err);
+        }
+
+        auto info = instances.FindIf([&instance](const InstanceInfo& info) {
+            return static_cast<const InstanceIdent&>(info) == static_cast<const InstanceIdent&>(instance.mInfo);
+        });
+        if (info == instances.end() || *info == instance.mInfo) {
+            continue;
+        }
+
+        auto& status           = statuses.Back();
+        status.mRuntimeID      = info->mRuntimeID;
+        status.mManifestDigest = info->mManifestDigest;
+        status.mPersistent     = info->mPersistent;
+        status.mState          = InstanceStateEnum::eActivating;
+        status.mError          = ErrorEnum::eNone;
+    }
+
+    // New instances.
+    for (const auto& info : instances) {
+        if (FindInstanceData(info)) {
+            continue;
+        }
+
+        // The instance that doesn't fit the instances list isn't added by the launch.
+        if (auto err = statuses.EmplaceBack(); !err.IsNone()) {
+            LOG_ERR() << "Can't add initial instance status" << Log::Field("instance", info)
+                      << Log::Field(AOS_ERROR_WRAP(err));
+
+            break;
+        }
+
+        auto& status = statuses.Back();
+
+        static_cast<InstanceIdent&>(status) = info; // NOSONAR cpp:S5912 - intentional copy of InstanceIdent base only
+        status.mRuntimeID                   = info.mRuntimeID;
+        status.mManifestDigest              = info.mManifestDigest;
+        status.mPersistent                  = info.mPersistent;
+        status.mState                       = InstanceStateEnum::eActivating;
+    }
+
+    return ErrorEnum::eNone;
+}
+
+void Launcher::RunInstancesImpl(Array<InstanceIdent>& stopInstances, const Array<InstanceInfo>& startInstances)
+{
+    LOG_INF() << "[profiling] Run instances begin" << Log::Field("stopCount", stopInstances.Size())
               << Log::Field("startCount", startInstances.Size());
 
     // On module start, the statuses are got by the modules started after the launcher, so they are sent only if they
@@ -807,7 +902,7 @@ void Launcher::UpdateInstancesImpl(Array<InstanceIdent>& stopInstances, const Ar
         LOG_ERR() << "Thread pool shutdown failed" << Log::Field(AOS_ERROR_WRAP(err));
     }
 
-    LOG_INF() << "[profiling] Update instances end";
+    LOG_INF() << "[profiling] Run instances end";
 }
 
 void Launcher::StopInstances(const Array<InstanceIdent>& stopInstances)
