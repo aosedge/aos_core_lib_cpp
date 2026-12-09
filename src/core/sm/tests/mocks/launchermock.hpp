@@ -19,8 +19,8 @@ namespace aos::sm::launcher {
  */
 class LauncherMock : public LauncherItf {
 public:
-    MOCK_METHOD(Error, UpdateInstances,
-        (const Array<InstanceIdent>& stopInstances, const Array<InstanceInfo>& startInstances), (override));
+    MOCK_METHOD(
+        Error, RunInstances, (const Array<InstanceInfo>& instances, Array<InstanceStatus>& statuses), (override));
 };
 
 } // namespace aos::sm::launcher
