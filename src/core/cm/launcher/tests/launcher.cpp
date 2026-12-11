@@ -137,7 +137,11 @@ protected:
         ASSERT_TRUE(mIdentProvider.SetSubjects({cSubject1}).IsNone());
     }
 
-    void TearDown() override { }
+    void TearDown() override
+    {
+        // Wait for the asynchronous node statuses to be delivered before the launcher is destroyed.
+        mInstanceRunner.JoinThreads();
+    }
 
 protected:
     void AddItem(const std::string& id, const std::string& imageID, const oci::ItemConfig& itemConfig,
@@ -318,22 +322,6 @@ aos::InstanceInfo CreateServiceRunInfo(const InstanceIdent& id, const std::strin
     return result;
 }
 
-aos::InstanceInfo CreateRunInfoForStoppedService(const InstanceIdent& id, const std::string& imageID,
-    const std::string& runtimeID, uint32_t uid, gid_t gid, uint64_t priority, const std::string& version = "",
-    const Optional<AlertRules>& alertRules = {}, SubjectTypeEnum subjectType = SubjectTypeEnum::eGroup,
-    const std::string& ownerID = "", const EnvVarArray& envVars = {})
-{
-    aos::InstanceInfo result = CreateServiceRunInfo(
-        id, imageID, runtimeID, uid, gid, priority, version, alertRules, subjectType, ownerID, envVars);
-
-    result.mStoragePath    = "";
-    result.mStatePath      = "";
-    result.mManifestDigest = "";
-    result.mMonitoringParams.Reset();
-
-    return result;
-}
-
 aos::InstanceInfo CreateComponentRunInfo(const InstanceIdent& id, const std::string& imageID,
     const std::string& runtimeID, uint64_t priority, const std::string& version = "",
     SubjectTypeEnum subjectType = SubjectTypeEnum::eGroup)
@@ -350,16 +338,6 @@ aos::InstanceInfo CreateComponentRunInfo(const InstanceIdent& id, const std::str
     result.mRuntimeID      = runtimeID.c_str();
     result.mPriority       = priority;
     result.mSubjectType    = subjectType;
-
-    return result;
-}
-
-aos::InstanceInfo CreateAosStopInstanceInfo(const InstanceIdent& id, const std::string& runtimeID)
-{
-    aos::InstanceInfo result;
-
-    static_cast<InstanceIdent&>(result) = id;
-    result.mRuntimeID                   = runtimeID.c_str();
 
     return result;
 }
@@ -877,7 +855,7 @@ TEST_F(CMLauncherTest, Components)
         = CreateComponentRunInfo(CreateInstanceIdent(cComponent1, cSubject1, 0, UpdateItemTypeEnum::eComponent),
             cRootfsImageID, cRunnerRootfs, 50);
 
-    InstanceRunnerStub::NodeRunRequest remoteRunRequest = {{}, {expectedStartInstances}};
+    InstanceRunnerStub::NodeRunRequest remoteRunRequest = {{expectedStartInstances}};
     expectedRunRequests[cNodeIDLocalSM]                 = {};
     expectedRunRequests[cNodeIDRemoteSM1]               = remoteRunRequest;
 
@@ -954,16 +932,16 @@ TestDataPtr TestItemNodePriority()
     remoteSM2Requests.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService2, cSubject1, 1), cImageID1, cRunnerRunc, 5003, 5001, 50));
 
-    testData->mExpectedRunRequests[cNodeIDLocalSM].mStartInstances   = std::vector<aos::InstanceInfo>();
-    testData->mExpectedRunRequests[cNodeIDRemoteSM1].mStartInstances = remoteSM1Requests;
-    testData->mExpectedRunRequests[cNodeIDRemoteSM2].mStartInstances = remoteSM2Requests;
+    testData->mExpectedRunRequests[cNodeIDLocalSM].mInstances   = std::vector<aos::InstanceInfo>();
+    testData->mExpectedRunRequests[cNodeIDRemoteSM1].mInstances = remoteSM1Requests;
+    testData->mExpectedRunRequests[cNodeIDRemoteSM2].mInstances = remoteSM2Requests;
 
     std::vector<aos::InstanceInfo> runxSMRequests;
     runxSMRequests.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService3, cSubject1, 0), cImageID1, cRunnerRunx, 5004, 5002, 0));
     runxSMRequests.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService3, cSubject1, 1), cImageID1, cRunnerRunx, 5005, 5002, 0));
-    testData->mExpectedRunRequests[cNodeIDRunxSM].mStartInstances = runxSMRequests;
+    testData->mExpectedRunRequests[cNodeIDRunxSM].mInstances = runxSMRequests;
 
     // Expected run status
     auto digest1 = BuildManifestDigest(cService1, cImageID1);
@@ -1017,18 +995,18 @@ TestDataPtr TestItemLabels()
         CreateServiceRunInfo(CreateInstanceIdent(cService2, cSubject1, 0), cImageID1, cRunnerRunc, 5002, 5001, 50));
     localSMRequests.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService2, cSubject1, 1), cImageID1, cRunnerRunc, 5003, 5001, 50));
-    testData->mExpectedRunRequests[cNodeIDLocalSM].mStartInstances = localSMRequests;
+    testData->mExpectedRunRequests[cNodeIDLocalSM].mInstances = localSMRequests;
 
     std::vector<aos::InstanceInfo> remoteSM1Requests;
     remoteSM1Requests.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService1, cSubject1, 0), cImageID1, cRunnerRunc, 5000, 5000, 100));
     remoteSM1Requests.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService1, cSubject1, 1), cImageID1, cRunnerRunc, 5001, 5000, 100));
-    testData->mExpectedRunRequests[cNodeIDRemoteSM1].mStartInstances = remoteSM1Requests;
+    testData->mExpectedRunRequests[cNodeIDRemoteSM1].mInstances = remoteSM1Requests;
 
-    testData->mExpectedRunRequests[cNodeIDRemoteSM2].mStartInstances = std::vector<aos::InstanceInfo>();
+    testData->mExpectedRunRequests[cNodeIDRemoteSM2].mInstances = std::vector<aos::InstanceInfo>();
 
-    testData->mExpectedRunRequests[cNodeIDRunxSM].mStartInstances = std::vector<aos::InstanceInfo>();
+    testData->mExpectedRunRequests[cNodeIDRunxSM].mInstances = std::vector<aos::InstanceInfo>();
 
     // Expected run status
     auto digest1 = BuildManifestDigest(cService1, cImageID1);
@@ -1086,17 +1064,17 @@ TestDataPtr TestItemResources()
         CreateServiceRunInfo(CreateInstanceIdent(cService3, cSubject1, 0), cImageID1, cRunnerRunc, 5004, 5002, 0));
     localSMRequests.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService3, cSubject1, 1), cImageID1, cRunnerRunc, 5005, 5002, 0));
-    testData->mExpectedRunRequests[cNodeIDLocalSM].mStartInstances = localSMRequests;
+    testData->mExpectedRunRequests[cNodeIDLocalSM].mInstances = localSMRequests;
 
     remoteSMRequests.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService1, cSubject1, 0), cImageID1, cRunnerRunc, 5000, 5000, 100));
     remoteSMRequests.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService1, cSubject1, 1), cImageID1, cRunnerRunc, 5001, 5000, 100));
-    testData->mExpectedRunRequests[cNodeIDRemoteSM1].mStartInstances = remoteSMRequests;
+    testData->mExpectedRunRequests[cNodeIDRemoteSM1].mInstances = remoteSMRequests;
 
-    testData->mExpectedRunRequests[cNodeIDRemoteSM2].mStartInstances = std::vector<aos::InstanceInfo>();
+    testData->mExpectedRunRequests[cNodeIDRemoteSM2].mInstances = std::vector<aos::InstanceInfo>();
 
-    testData->mExpectedRunRequests[cNodeIDRunxSM].mStartInstances = std::vector<aos::InstanceInfo>();
+    testData->mExpectedRunRequests[cNodeIDRunxSM].mInstances = std::vector<aos::InstanceInfo>();
 
     // Expected run status
     auto digest1 = BuildManifestDigest(cService1, cImageID1);
@@ -1138,7 +1116,7 @@ TestDataPtr TestItemStorageRatio()
 
     // Expected run requests - only successfully scheduled instances (0, 1, 2) are sent to nodes
     // Instances 3 and 4 fail before being sent due to storage quota limits
-    auto& localSMRequests = testData->mExpectedRunRequests[cNodeIDLocalSM].mStartInstances;
+    auto& localSMRequests = testData->mExpectedRunRequests[cNodeIDLocalSM].mInstances;
     auto  digest1         = BuildManifestDigest(cService1, cImageID1);
 
     for (size_t i = 0; i < 3; ++i) {
@@ -1157,9 +1135,9 @@ TestDataPtr TestItemStorageRatio()
     }
 
     // Initialize empty requests for other nodes
-    testData->mExpectedRunRequests[cNodeIDRemoteSM1].mStartInstances = std::vector<aos::InstanceInfo>();
-    testData->mExpectedRunRequests[cNodeIDRemoteSM2].mStartInstances = std::vector<aos::InstanceInfo>();
-    testData->mExpectedRunRequests[cNodeIDRunxSM].mStartInstances    = std::vector<aos::InstanceInfo>();
+    testData->mExpectedRunRequests[cNodeIDRemoteSM1].mInstances = std::vector<aos::InstanceInfo>();
+    testData->mExpectedRunRequests[cNodeIDRemoteSM2].mInstances = std::vector<aos::InstanceInfo>();
+    testData->mExpectedRunRequests[cNodeIDRunxSM].mInstances    = std::vector<aos::InstanceInfo>();
 
     return testData;
 }
@@ -1183,7 +1161,7 @@ TestDataPtr TestItemStateRatio()
 
     // Expected run requests - only successfully scheduled instances (0, 1, 2) are sent to nodes
     // Instances 3 and 4 fail before being sent due to state quota limits
-    auto& stateLocalRequests = testData->mExpectedRunRequests[cNodeIDLocalSM].mStartInstances;
+    auto& stateLocalRequests = testData->mExpectedRunRequests[cNodeIDLocalSM].mInstances;
     auto  digest1            = BuildManifestDigest(cService1, cImageID1);
 
     for (size_t i = 0; i < 3; ++i) {
@@ -1202,9 +1180,9 @@ TestDataPtr TestItemStateRatio()
     }
 
     // Initialize empty requests for other nodes
-    testData->mExpectedRunRequests[cNodeIDRemoteSM1].mStartInstances = std::vector<aos::InstanceInfo>();
-    testData->mExpectedRunRequests[cNodeIDRemoteSM2].mStartInstances = std::vector<aos::InstanceInfo>();
-    testData->mExpectedRunRequests[cNodeIDRunxSM].mStartInstances    = std::vector<aos::InstanceInfo>();
+    testData->mExpectedRunRequests[cNodeIDRemoteSM1].mInstances = std::vector<aos::InstanceInfo>();
+    testData->mExpectedRunRequests[cNodeIDRemoteSM2].mInstances = std::vector<aos::InstanceInfo>();
+    testData->mExpectedRunRequests[cNodeIDRunxSM].mInstances    = std::vector<aos::InstanceInfo>();
 
     return testData;
 }
@@ -1227,7 +1205,7 @@ TestDataPtr TestItemCpuRatio()
     testData->mRunRequests.PushBack(CreateRunRequest(cService1, cSubject1, 100, 5));
 
     // Expected run requests - all 5 instances are scheduled and distributed across nodes
-    auto& cpuLocalRequests = testData->mExpectedRunRequests[cNodeIDLocalSM].mStartInstances;
+    auto& cpuLocalRequests = testData->mExpectedRunRequests[cNodeIDLocalSM].mInstances;
     auto  digest1          = BuildManifestDigest(cService1, cImageID1);
 
     // Instances 0, 1, 2 on localSM
@@ -1240,21 +1218,21 @@ TestDataPtr TestItemCpuRatio()
     }
 
     // Instance 3 on remoteSM1
-    auto& cpuRemoteSM1Requests = testData->mExpectedRunRequests[cNodeIDRemoteSM1].mStartInstances;
+    auto& cpuRemoteSM1Requests = testData->mExpectedRunRequests[cNodeIDRemoteSM1].mInstances;
     cpuRemoteSM1Requests.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService1, cSubject1, 3), cImageID1, cRunnerRunc, 5003, 5000, 100));
     testData->mExpectedRunStatus.PushBack(CreateInstanceStatus(CreateInstanceIdent(cService1, cSubject1, 3),
         cNodeIDRemoteSM1, cRunnerRunc, aos::InstanceStateEnum::eActive, ErrorEnum::eNone, "", false, digest1.CStr()));
 
     // Instance 4 on remoteSM2
-    auto& cpuRemoteSM2Requests = testData->mExpectedRunRequests[cNodeIDRemoteSM2].mStartInstances;
+    auto& cpuRemoteSM2Requests = testData->mExpectedRunRequests[cNodeIDRemoteSM2].mInstances;
     cpuRemoteSM2Requests.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService1, cSubject1, 4), cImageID1, cRunnerRunc, 5004, 5000, 100));
     testData->mExpectedRunStatus.PushBack(CreateInstanceStatus(CreateInstanceIdent(cService1, cSubject1, 4),
         cNodeIDRemoteSM2, cRunnerRunc, aos::InstanceStateEnum::eActive, ErrorEnum::eNone, "", false, digest1.CStr()));
 
     // Initialize empty requests for runxSM
-    testData->mExpectedRunRequests[cNodeIDRunxSM].mStartInstances = std::vector<aos::InstanceInfo>();
+    testData->mExpectedRunRequests[cNodeIDRunxSM].mInstances = std::vector<aos::InstanceInfo>();
 
     return testData;
 }
@@ -1277,7 +1255,7 @@ TestDataPtr TestItemRamRatio()
     testData->mRunRequests.PushBack(CreateRunRequest(cService1, cSubject1, 100, 5));
 
     // Expected run requests - instances distributed across nodes
-    auto& ramLocalRequests = testData->mExpectedRunRequests[cNodeIDLocalSM].mStartInstances;
+    auto& ramLocalRequests = testData->mExpectedRunRequests[cNodeIDLocalSM].mInstances;
     auto  digest1          = BuildManifestDigest(cService1, cImageID1);
 
     // Instances 0, 1, 2 on localSM
@@ -1290,14 +1268,14 @@ TestDataPtr TestItemRamRatio()
     }
 
     // Instance 3 on remoteSM1
-    auto& ramRemoteSM1Requests = testData->mExpectedRunRequests[cNodeIDRemoteSM1].mStartInstances;
+    auto& ramRemoteSM1Requests = testData->mExpectedRunRequests[cNodeIDRemoteSM1].mInstances;
     ramRemoteSM1Requests.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService1, cSubject1, 3), cImageID1, cRunnerRunc, 5003, 5000, 100));
     testData->mExpectedRunStatus.PushBack(CreateInstanceStatus(CreateInstanceIdent(cService1, cSubject1, 3),
         cNodeIDRemoteSM1, cRunnerRunc, aos::InstanceStateEnum::eActive, ErrorEnum::eNone, "", false, digest1.CStr()));
 
     // Instance 4 on remoteSM2
-    auto& ramRemoteSM2Requests = testData->mExpectedRunRequests[cNodeIDRemoteSM2].mStartInstances;
+    auto& ramRemoteSM2Requests = testData->mExpectedRunRequests[cNodeIDRemoteSM2].mInstances;
     ramRemoteSM2Requests.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService1, cSubject1, 4), cImageID1, cRunnerRunc, 5004, 5000, 100));
     testData->mExpectedRunStatus.PushBack(CreateInstanceStatus(CreateInstanceIdent(cService1, cSubject1, 4),
@@ -1341,24 +1319,19 @@ TestDataPtr TestItemRebalancing()
     // Initial: service1 and service2 on localSM, service3 on remoteSM1
     // During rebalancing: service2 moves from localSM to remoteSM1, service3 moves from remoteSM1 to remoteSM2
 
-    // localSM: starts service1, stops service2 (which was initially scheduled there)
-    // stopInstances come from mSentInstances which now have mManifestDigest from GetInfo()
+    // localSM: runs service1, service2 (which was initially scheduled there) is stopped as it isn't in the set
     auto& rebalancingLocalRequests = testData->mExpectedRunRequests[cNodeIDLocalSM];
-    rebalancingLocalRequests.mStartInstances.push_back(
+    rebalancingLocalRequests.mInstances.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService1, cSubject1, 0), cImageID1, cRunnerRunc, 5000, 5000, 100));
-    rebalancingLocalRequests.mStopInstances.push_back(
-        CreateAosStopInstanceInfo(CreateInstanceIdent(cService2, cSubject1, 0), cRunnerRunc));
 
-    // remoteSM1: starts service2, stops service3 (which was initially scheduled there)
+    // remoteSM1: runs service2, service3 (which was initially scheduled there) is stopped as it isn't in the set
     auto& rebalancingRemoteSM1Requests = testData->mExpectedRunRequests[cNodeIDRemoteSM1];
-    rebalancingRemoteSM1Requests.mStartInstances.push_back(
+    rebalancingRemoteSM1Requests.mInstances.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService2, cSubject1, 0), cImageID1, cRunnerRunc, 5001, 5001, 50));
-    rebalancingRemoteSM1Requests.mStopInstances.push_back(
-        CreateAosStopInstanceInfo(CreateInstanceIdent(cService3, cSubject1, 0), cRunnerRunc));
 
-    // remoteSM2: starts service3, no stops
+    // remoteSM2: runs service3
     auto& rebalancingRemoteSM2Requests = testData->mExpectedRunRequests[cNodeIDRemoteSM2];
-    rebalancingRemoteSM2Requests.mStartInstances.push_back(
+    rebalancingRemoteSM2Requests.mInstances.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService3, cSubject1, 0), cImageID1, cRunnerRunc, 5002, 5002, 50));
     testData->mExpectedRunRequests[cNodeIDRunxSM] = {};
 
@@ -1412,21 +1385,19 @@ TestDataPtr TestItemRebalancingPolicy()
     // Initial: service1 and service2 on localSM, service3 on remoteSM1
     // After rebalancing: service1 on localSM, service2 on remoteSM2, service3 on remoteSM1(policy is applied)
 
-    // localSM: starts service1, stops service2 (which was initially scheduled there)
+    // localSM: runs service1, service2 (which was initially scheduled there) is stopped as it isn't in the set
     auto& policyLocalRequests = testData->mExpectedRunRequests[cNodeIDLocalSM];
-    policyLocalRequests.mStartInstances.push_back(
+    policyLocalRequests.mInstances.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService1, cSubject1, 0), cImageID1, cRunnerRunc, 5000, 5000, 100));
-    policyLocalRequests.mStopInstances.push_back(
-        CreateAosStopInstanceInfo(CreateInstanceIdent(cService2, cSubject1, 0), cRunnerRunc));
 
-    // remoteSM1: starts service3 (stays there, no stops since service3 has BalancingDisabled)
+    // remoteSM1: runs service3 (stays there since service3 has BalancingDisabled)
     auto& policyRemoteSM1Requests = testData->mExpectedRunRequests[cNodeIDRemoteSM1];
-    policyRemoteSM1Requests.mStartInstances.push_back(
+    policyRemoteSM1Requests.mInstances.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService3, cSubject1, 0), cImageID1, cRunnerRunc, 5002, 5002, 50));
 
-    // remoteSM2: starts service2, no stops
+    // remoteSM2: runs service2
     auto& policyRemoteSM2Requests = testData->mExpectedRunRequests[cNodeIDRemoteSM2];
-    policyRemoteSM2Requests.mStartInstances.push_back(
+    policyRemoteSM2Requests.mInstances.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService2, cSubject1, 0), cImageID1, cRunnerRunc, 5001, 5001, 50));
     testData->mExpectedRunRequests[cNodeIDRunxSM] = {};
 
@@ -1659,7 +1630,7 @@ TEST_F(CMLauncherTest, PlatformFiltering)
     ASSERT_TRUE(mLauncher.Stop().IsNone());
 
     // Check sent run requests - only service3 should be scheduled
-    InstanceRunnerStub::NodeRunRequest remoteSM2Request = {{},
+    InstanceRunnerStub::NodeRunRequest remoteSM2Request = {
         {CreateServiceRunInfo(CreateInstanceIdent(cService3, cSubject1, 0), cImageID1, cRunnerRunc, 5002, 5002, 25)}};
 
     std::map<std::string, InstanceRunnerStub::NodeRunRequest> expectedRunRequests;
@@ -1902,7 +1873,7 @@ TEST_F(CMLauncherTest, TestSentInstanceInfo)
         cRunnerRunc, 5000, 5000, 100, version, alertRules, SubjectTypeEnum::eUser, ownerID);
 
     std::map<std::string, InstanceRunnerStub::NodeRunRequest> expectedRunRequests = {
-        {cNodeIDLocalSM, {{}, {expectedInstanceInfo}}},
+        {cNodeIDLocalSM, {{expectedInstanceInfo}}},
     };
     EXPECT_EQ(mInstanceRunner.GetRunRequests(), expectedRunRequests);
 
@@ -2173,13 +2144,11 @@ TEST_F(CMLauncherTest, OverrideEnvVars)
     // (envVar1 with expired TTL should be filtered out)
     auto expectedEnvVarsList
         = {CreateEnvVar("OVERRIDE_VAR2", "override_value2"), CreateEnvVar("OVERRIDE_VAR3", "override_value3")};
-    auto stopInstance
-        = CreateRunInfoForStoppedService(CreateInstanceIdent(cService1, cSubject1, 0), cImageID1, cRunnerRunc, 0, 0, 0);
     auto startInstance = CreateServiceRunInfo(CreateInstanceIdent(cService1, cSubject1, 0), cImageID1, cRunnerRunc,
         5000, 5000, 50, "", {}, SubjectTypeEnum::eGroup, "", tests::utils::ConvertToArray(expectedEnvVarsList));
 
     std::map<std::string, InstanceRunnerStub::NodeRunRequest> expectedRunRequests
-        = {{cNodeIDLocalSM, {{stopInstance}, {startInstance}}}};
+        = {{cNodeIDLocalSM, {{startInstance}}}};
 
     EXPECT_EQ(mInstanceRunner.GetRunRequests(), expectedRunRequests);
 
@@ -2282,9 +2251,9 @@ TEST_F(CMLauncherTest, MultiNodeInstance)
 
     std::map<std::string, InstanceRunnerStub::NodeRunRequest> expectedRunRequests;
 
-    expectedRunRequests[cNodeIDLocalSM]   = {{}, {CreateComponentRunInfo(instanceIdent0, cImageID1, cRunnerRunc, 50)}};
-    expectedRunRequests[cNodeIDRemoteSM1] = {{}, {CreateComponentRunInfo(instanceIdent1, cImageID1, cRunnerRunc, 50)}};
-    expectedRunRequests[cNodeIDRemoteSM2] = {{}, {CreateComponentRunInfo(instanceIdent2, cImageID1, cRunnerRunc, 50)}};
+    expectedRunRequests[cNodeIDLocalSM]   = {{CreateComponentRunInfo(instanceIdent0, cImageID1, cRunnerRunc, 50)}};
+    expectedRunRequests[cNodeIDRemoteSM1] = {{CreateComponentRunInfo(instanceIdent1, cImageID1, cRunnerRunc, 50)}};
+    expectedRunRequests[cNodeIDRemoteSM2] = {{CreateComponentRunInfo(instanceIdent2, cImageID1, cRunnerRunc, 50)}};
 
     EXPECT_EQ(mInstanceRunner.GetRunRequests(), expectedRunRequests);
 
@@ -2391,9 +2360,9 @@ TEST_F(CMLauncherTest, RebalancingWithStoredNotScheduledInstances)
     // Check sent run requests.
     std::map<std::string, InstanceRunnerStub::NodeRunRequest> expectedRunRequests;
 
-    expectedRunRequests[cNodeIDLocalSM]   = {{},
-          {CreateServiceRunInfo(CreateInstanceIdent(cService1, cSubject1, 0), cImageID1, cRunnerRunc, 5000, 5000, 100)}};
-    expectedRunRequests[cNodeIDRemoteSM1] = {{},
+    expectedRunRequests[cNodeIDLocalSM] = {
+        {CreateServiceRunInfo(CreateInstanceIdent(cService1, cSubject1, 0), cImageID1, cRunnerRunc, 5000, 5000, 100)}};
+    expectedRunRequests[cNodeIDRemoteSM1] = {
         {CreateServiceRunInfo(CreateInstanceIdent(cService2, cSubject1, 0), cImageID1, cRunnerRunc, 5001, 5001, 50)}};
 
     EXPECT_EQ(mInstanceRunner.GetRunRequests(), expectedRunRequests);
@@ -2512,25 +2481,24 @@ TEST_F(CMLauncherTest, CpuAlertRebalancingMovesLowerPriorityService)
     size_t currentNotifyCount = instanceStatusListener.GetNotifyCount();
     mAlertsProvider.TriggerSystemQuotaAlert();
 
-    ASSERT_TRUE(instanceStatusListener.WaitForNotifyCount(currentNotifyCount + 2, 2000ms));
-
-    ASSERT_TRUE(mLauncher.Stop().IsNone());
-    mLauncher.UnsubscribeListener(instanceStatusListener);
-
     // After rebalancing:
     //   - service1 (higher priority) stays on the higher-priority node (localSM).
     //   - service2 (lower priority) migrates to the lower-priority node (remoteSM1)
     //     because localSM available CPU (reduced by the alert min threshold) is no
     //     longer enough to fit service2.
     std::map<std::string, InstanceRunnerStub::NodeRunRequest> expectedRunRequests;
-    expectedRunRequests[cNodeIDLocalSM].mStartInstances.push_back(
+    expectedRunRequests[cNodeIDLocalSM].mInstances.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService1, cSubject1, 0), cImageID1, cRunnerRunc, 5000, 5000, 100));
-    expectedRunRequests[cNodeIDLocalSM].mStopInstances.push_back(
-        CreateAosStopInstanceInfo(CreateInstanceIdent(cService2, cSubject1, 0), cRunnerRunc));
-    expectedRunRequests[cNodeIDRemoteSM1].mStartInstances.push_back(
+    expectedRunRequests[cNodeIDRemoteSM1].mInstances.push_back(
         CreateServiceRunInfo(CreateInstanceIdent(cService2, cSubject1, 0), cImageID1, cRunnerRunc, 5001, 5001, 50));
 
-    EXPECT_EQ(mInstanceRunner.GetRunRequests(), expectedRunRequests);
+    EXPECT_TRUE(mInstanceRunner.WaitForRunRequests(expectedRunRequests, 2000ms));
+
+    // The initial and the final statuses of moved service2 may be delivered in one notification.
+    ASSERT_TRUE(instanceStatusListener.WaitForNotifyCount(currentNotifyCount + 1, 2000ms));
+
+    ASSERT_TRUE(mLauncher.Stop().IsNone());
+    mLauncher.UnsubscribeListener(instanceStatusListener);
 }
 
 TEST_F(CMLauncherTest, ServiceUpdate)
@@ -2593,11 +2561,10 @@ TEST_F(CMLauncherTest, ServiceUpdate)
     ASSERT_TRUE(instanceStatusListener.WaitForNotifyCount(1, 2s));
 
     std::map<std::string, InstanceRunnerStub::NodeRunRequest> expectedAfterV100 = {{cNodeIDLocalSM,
-        {{},
-            {CreateServiceRunInfo(
-                 CreateInstanceIdent(cService1, cSubject1, 0), cImageID1, cRunnerRunc, 5000, 5000, 50, "1.0.0"),
-                CreateServiceRunInfo(
-                    CreateInstanceIdent(cService1, cSubject1, 1), cImageID1, cRunnerRunc, 5001, 5000, 50, "1.0.0")}}}};
+        {{CreateServiceRunInfo(
+              CreateInstanceIdent(cService1, cSubject1, 0), cImageID1, cRunnerRunc, 5000, 5000, 50, "1.0.0"),
+            CreateServiceRunInfo(
+                CreateInstanceIdent(cService1, cSubject1, 1), cImageID1, cRunnerRunc, 5001, 5000, 50, "1.0.0")}}}};
 
     EXPECT_EQ(mInstanceRunner.GetRunRequests(), expectedAfterV100);
 
@@ -2609,19 +2576,13 @@ TEST_F(CMLauncherTest, ServiceUpdate)
 
     EXPECT_TRUE(instanceStatusListener.WaitForNotifyCount(2, 2s));
 
-    // New version replaces the old one on the node: SM is told to stop 1.0.0 instances, then start 1.0.1.
+    // New version replaces the old one on the node: SM runs only 1.0.1 instances, so it stops 1.0.0 ones.
     // Cached v1.0.0 instances still hold UID pool references; v1.0.1 reuses the same UIDs per InstanceIdent.
-    auto stopV100Inst0     = CreateAosStopInstanceInfo(CreateInstanceIdent(cService1, cSubject1, 0), cRunnerRunc);
-    stopV100Inst0.mVersion = "1.0.0";
-    auto stopV100Inst1     = CreateAosStopInstanceInfo(CreateInstanceIdent(cService1, cSubject1, 1), cRunnerRunc);
-    stopV100Inst1.mVersion = "1.0.0";
-
     std::map<std::string, InstanceRunnerStub::NodeRunRequest> expectedAfterV101 = {{cNodeIDLocalSM,
-        {{stopV100Inst0, stopV100Inst1},
-            {CreateServiceRunInfo(
-                 CreateInstanceIdent(cService1, cSubject1, 0), cImageID1, cRunnerRunc, 5000, 5000, 50, "1.0.1"),
-                CreateServiceRunInfo(
-                    CreateInstanceIdent(cService1, cSubject1, 1), cImageID1, cRunnerRunc, 5001, 5000, 50, "1.0.1")}}}};
+        {{CreateServiceRunInfo(
+              CreateInstanceIdent(cService1, cSubject1, 0), cImageID1, cRunnerRunc, 5000, 5000, 50, "1.0.1"),
+            CreateServiceRunInfo(
+                CreateInstanceIdent(cService1, cSubject1, 1), cImageID1, cRunnerRunc, 5001, 5000, 50, "1.0.1")}}}};
 
     EXPECT_EQ(mInstanceRunner.GetRunRequests(), expectedAfterV101);
 
@@ -2828,8 +2789,7 @@ TEST_F(CMLauncherTest, SchedulingErrorIsKeptAfterNodeStopStatus)
     EXPECT_TRUE((*runStatuses)[0].mError.Is(ErrorEnum::eIntegrity));
     EXPECT_TRUE((*runStatuses)[0].mNodeID.IsEmpty());
 
-    std::map<std::string, InstanceRunnerStub::NodeRunRequest> expectedRunRequests
-        = {{cNodeIDLocalSM, {{CreateAosStopInstanceInfo(instanceIdent, cRunnerRunc)}, {}}}};
+    std::map<std::string, InstanceRunnerStub::NodeRunRequest> expectedRunRequests = {{cNodeIDLocalSM, {}}};
     EXPECT_EQ(mInstanceRunner.GetRunRequests(), expectedRunRequests);
 
     const auto notifyCount = instanceStatusListener.GetNotifyCount();
@@ -3231,10 +3191,8 @@ public:
 
 class InstanceRunnerMock : public InstanceRunnerItf {
 public:
-    MOCK_METHOD(Error, UpdateInstances,
-        (const String& nodeID, const Array<aos::InstanceInfo>& stopInstances,
-            const Array<aos::InstanceInfo>& startInstances),
-        (override));
+    MOCK_METHOD(Error, RunInstances,
+        (const String& nodeID, const Array<aos::InstanceInfo>& instances, Array<InstanceStatus>& statuses), (override));
 };
 
 class AlertsProviderMock : public alerts::AlertsProviderItf {
@@ -4085,11 +4043,13 @@ TEST_F(CMLauncherNodeTest, SendInstancesErrors)
     running->PushBack(CreateInstanceStatus(CreateInstanceIdent(cService1, cSubject1, 0), cNodeIDLocalSM, cRunnerRunc,
         aos::InstanceStateEnum::eActive, ErrorEnum::eNone));
 
-    EXPECT_CALL(mRunner, UpdateInstances(_, _, _)).WillRepeatedly(Return(ErrorEnum::eFailed));
+    EXPECT_CALL(mRunner, RunInstances(_, _, _)).WillRepeatedly(Return(ErrorEnum::eFailed));
 
-    EXPECT_TRUE(mNode.SendScheduledInstances(*active, *running).Is(ErrorEnum::eFailed));
+    auto statuses = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
 
-    auto [sent, err] = mNode.ResendInstances(*active, *running, false);
+    EXPECT_TRUE(mNode.SendScheduledInstances(*active, *statuses).Is(ErrorEnum::eFailed));
+
+    auto [sent, err] = mNode.ResendInstances(*active, *running, false, *statuses);
     EXPECT_TRUE(err.Is(ErrorEnum::eFailed));
     EXPECT_FALSE(sent);
 
@@ -4111,14 +4071,23 @@ protected:
 
         mImageStore.Init();
         mStorage.Init();
+        mStorageState.Init();
         mImageInfoProvider.Init(mAllocator, mImageStore, mImageStore);
 
+        ASSERT_TRUE(mInstanceManager
+                        ->Init(mInstanceManagerAllocator, CreateConfig(), mImageStore, mStorageState, mImageStore,
+                            ValidateGID, ValidateUID, mStorage)
+                        .IsNone());
         ASSERT_TRUE(mOverrideEnvVarsProcessor.Init(CreateConfig(), mStorage, mSender, mListener).IsNone());
 
         mNodeManager->Init(mAllocator, mNodeInfoProvider, mNodeConfigProvider, mRunner, mOverrideEnvVarsProcessor);
     }
 
-    void TearDown() override { EXPECT_TRUE(mNodeManager->Stop().IsNone()); }
+    void TearDown() override
+    {
+        EXPECT_TRUE(mNodeManager->Stop().IsNone());
+        EXPECT_TRUE(mInstanceManager->Stop().IsNone());
+    }
 
     SharedPtr<Instance> CreateComponent(
         const std::string& itemID, const std::string& manifestDigest, const std::string& nodeID = cNodeIDLocalSM)
@@ -4141,7 +4110,10 @@ protected:
     SenderStub                                       mSender;
     OverrideEnvVarsListenerStub                      mListener;
     OverrideEnvVarsProcessor                         mOverrideEnvVarsProcessor;
-    std::unique_ptr<NodeManager>                     mNodeManager = std::make_unique<NodeManager>();
+    TestAllocator                                    mInstanceManagerAllocator;
+    FaultyStorageStateStub                           mStorageState;
+    std::unique_ptr<InstanceManager>                 mInstanceManager = std::make_unique<InstanceManager>();
+    std::unique_ptr<NodeManager>                     mNodeManager     = std::make_unique<NodeManager>();
 };
 
 TEST_F(CMLauncherNodeManagerTest, StartErrors)
@@ -4188,23 +4160,25 @@ TEST_F(CMLauncherNodeManagerTest, SendInstancesErrors)
     running->PushBack(CreateInstanceStatus(CreateInstanceIdent(cService1, cSubject1, 0), cNodeIDLocalSM, cRunnerRunc,
         aos::InstanceStateEnum::eActive, ErrorEnum::eNone));
 
-    EXPECT_CALL(mRunner, UpdateInstances(_, _, _)).WillRepeatedly(Return(ErrorEnum::eFailed));
+    ASSERT_TRUE(mInstanceManager->UpdateRunningInstances(cNodeIDLocalSM, *running).IsNone());
+
+    EXPECT_CALL(mRunner, RunInstances(_, _, _)).WillRepeatedly(Return(ErrorEnum::eFailed));
 
     Mutex             mutex;
     UniqueLock<Mutex> lock {mutex};
 
-    EXPECT_TRUE(mNodeManager->SendScheduledInstances(lock, *active, *running).Is(ErrorEnum::eFailed));
+    EXPECT_TRUE(mNodeManager->SendScheduledInstances(lock, *active, *mInstanceManager).Is(ErrorEnum::eFailed));
 
     StaticArray<StaticString<cIDLen>, 1> updatedNodes;
 
     // Node is not updated.
     updatedNodes.PushBack(cNodeIDRemoteSM1);
 
-    EXPECT_TRUE(mNodeManager->ResendInstances(lock, updatedNodes, *active, *running).IsNone());
+    EXPECT_TRUE(mNodeManager->ResendInstances(lock, updatedNodes, *active, *mInstanceManager).IsNone());
 
     updatedNodes[0] = cNodeIDLocalSM;
 
-    EXPECT_TRUE(mNodeManager->ResendInstances(lock, updatedNodes, *active, *running).Is(ErrorEnum::eFailed));
+    EXPECT_TRUE(mNodeManager->ResendInstances(lock, updatedNodes, *active, *mInstanceManager).Is(ErrorEnum::eFailed));
 }
 
 TEST_F(CMLauncherNodeManagerTest, LoadSMDataForActiveInstances)
@@ -4737,7 +4711,7 @@ TEST_F(CMLauncherTest, PolicyRebalancingOnNodeInfoChange)
     ASSERT_EQ(nodeRequests.count(cNodeIDLocalSM), 1);
     ASSERT_EQ(nodeRequests.count(cNodeIDRemoteSM1), 1);
 
-    const auto& localStartInstances = nodeRequests.at(cNodeIDLocalSM).mStartInstances;
+    const auto& localStartInstances = nodeRequests.at(cNodeIDLocalSM).mInstances;
 
     EXPECT_TRUE(std::any_of(localStartInstances.begin(), localStartInstances.end(),
         [](const aos::InstanceInfo& info) { return info.mItemID == cService1; }));
@@ -5020,23 +4994,24 @@ TEST_F(CMLauncherNodeTest, SendInstancesNoMemory)
 {
     using InstanceInfoArray = StaticArray<aos::InstanceInfo, cMaxNumInstances>;
 
-    auto running = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
-    auto active  = std::make_unique<StaticArray<SharedPtr<Instance>, cMaxNumInstances>>();
+    auto running  = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
+    auto statuses = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
+    auto active   = std::make_unique<StaticArray<SharedPtr<Instance>, cMaxNumInstances>>();
 
-    for (size_t skip = 0; skip < 2; skip++) {
-        mAllocator.Fail(sizeof(InstanceInfoArray), skip);
+    mAllocator.Fail(sizeof(InstanceInfoArray));
 
-        EXPECT_TRUE(mNode.SendScheduledInstances(*active, *running).Is(ErrorEnum::eNoMemory));
+    EXPECT_TRUE(mNode.SendScheduledInstances(*active, *statuses).Is(ErrorEnum::eNoMemory));
 
-        mAllocator.Fail(sizeof(InstanceInfoArray), skip);
+    mAllocator.Fail(sizeof(InstanceInfoArray));
 
-        auto [sent, err] = mNode.ResendInstances(*active, *running, false);
+    {
+        auto [sent, err] = mNode.ResendInstances(*active, *running, true, *statuses);
         EXPECT_TRUE(err.Is(ErrorEnum::eNoMemory));
         EXPECT_FALSE(sent);
     }
 
     // Nothing to resend.
-    auto [sent, err] = mNode.ResendInstances(*active, *running, false);
+    auto [sent, err] = mNode.ResendInstances(*active, *running, false, *statuses);
     EXPECT_TRUE(err.IsNone());
     EXPECT_FALSE(sent);
 }
@@ -5373,8 +5348,7 @@ TEST_F(CMLauncherNodeManagerTest, OverrideEnvVarsErrors)
     ASSERT_TRUE(mNodeManager->UpdateNodeInfo(CreateNodeInfo(cNodeIDLocalSM, 1000, 1024, {CreateRuntime(cRunnerRunc)})));
     ASSERT_TRUE(mNodeManager->NotifyNodeStatusReceived(cNodeIDLocalSM).IsNone());
 
-    auto running = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
-    auto active  = std::make_unique<StaticArray<SharedPtr<Instance>, cMaxNumInstances>>();
+    auto active = std::make_unique<StaticArray<SharedPtr<Instance>, cMaxNumInstances>>();
 
     active->PushBack(CreateComponent(cComponent1, ""));
     active->PushBack(CreateComponent("component2", ""));
@@ -5383,14 +5357,14 @@ TEST_F(CMLauncherNodeManagerTest, OverrideEnvVarsErrors)
     UniqueLock<Mutex> lock {mutex};
 
     mAllocator.Fail(sizeof(EnvVarArray), 0, 2);
-    EXPECT_TRUE(mNodeManager->SendScheduledInstances(lock, *active, *running).Is(ErrorEnum::eNoMemory));
+    EXPECT_TRUE(mNodeManager->SendScheduledInstances(lock, *active, *mInstanceManager).Is(ErrorEnum::eNoMemory));
 
     StaticArray<StaticString<cIDLen>, 1> updatedNodes;
 
     updatedNodes.PushBack(cNodeIDLocalSM);
 
     mAllocator.Fail(sizeof(EnvVarArray));
-    EXPECT_TRUE(mNodeManager->ResendInstances(lock, updatedNodes, *active, *running).Is(ErrorEnum::eNoMemory));
+    EXPECT_TRUE(mNodeManager->ResendInstances(lock, updatedNodes, *active, *mInstanceManager).Is(ErrorEnum::eNoMemory));
 }
 
 TEST_F(CMLauncherNodeManagerTest, UnprovisionedNodeIsNotWaitedForStatus)
@@ -5400,10 +5374,9 @@ TEST_F(CMLauncherNodeManagerTest, UnprovisionedNodeIsNotWaitedForStatus)
     ASSERT_TRUE(mNodeManager->UpdateNodeInfo(nodeInfo));
     ASSERT_TRUE(mNodeManager->NotifyNodeStatusReceived(cNodeIDLocalSM).IsNone());
 
-    EXPECT_CALL(mRunner, UpdateInstances(String(cNodeIDLocalSM), _, _)).WillOnce(Return(ErrorEnum::eNone));
+    EXPECT_CALL(mRunner, RunInstances(String(cNodeIDLocalSM), _, _)).WillOnce(Return(ErrorEnum::eNone));
 
-    auto running = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
-    auto active  = std::make_unique<StaticArray<SharedPtr<Instance>, cMaxNumInstances>>();
+    auto active = std::make_unique<StaticArray<SharedPtr<Instance>, cMaxNumInstances>>();
 
     Mutex             mutex;
     UniqueLock<Mutex> lock {mutex};
@@ -5417,7 +5390,7 @@ TEST_F(CMLauncherNodeManagerTest, UnprovisionedNodeIsNotWaitedForStatus)
         EXPECT_TRUE(mNodeManager->UpdateNodeInfo(nodeInfo));
     });
 
-    EXPECT_TRUE(mNodeManager->SendScheduledInstances(lock, *active, *running).IsNone());
+    EXPECT_TRUE(mNodeManager->SendScheduledInstances(lock, *active, *mInstanceManager).IsNone());
 
     (void)lock.Unlock();
     thread.join();
@@ -5441,7 +5414,7 @@ protected:
         mMonitoringProvider.Init();
         mNodeConfigProvider.Init();
 
-        ON_CALL(mRunner, UpdateInstances(_, _, _)).WillByDefault(Return(ErrorEnum::eFailed));
+        ON_CALL(mRunner, RunInstances(_, _, _)).WillByDefault(Return(ErrorEnum::eFailed));
 
         ASSERT_TRUE(mInstanceManager
                         ->Init(mAllocator, CreateConfig(), mImageStore, mStorageState, mImageStore, ValidateGID,
@@ -5792,8 +5765,8 @@ TEST_F(CMLauncherErrorTest, ProcessUpdateErrors)
     std::condition_variable condVar;
     size_t                  numUpdates = 0;
 
-    EXPECT_CALL(mInstanceRunner, UpdateInstances(_, _, _))
-        .WillRepeatedly(Invoke([&](const String&, const Array<aos::InstanceInfo>&, const Array<aos::InstanceInfo>&) {
+    EXPECT_CALL(mInstanceRunner, RunInstances(_, _, _))
+        .WillRepeatedly(Invoke([&](const String&, const Array<aos::InstanceInfo>&, Array<InstanceStatus>&) {
             std::lock_guard lock {mutex};
 
             numUpdates++;

@@ -47,8 +47,8 @@ Error Balancer::RunInstances(UniqueLock<Mutex>& lock, Array<SharedPtr<Instance>>
         return AOS_ERROR_WRAP(err);
     }
 
-    if (auto err = mNodeManager->SendScheduledInstances(
-            lock, mInstanceManager->GetActiveInstances(), mInstanceManager->GetRunningInstances());
+    if (auto err
+        = mNodeManager->SendScheduledInstances(lock, mInstanceManager->GetActiveInstances(), *mInstanceManager);
         !err.IsNone()) {
         return AOS_ERROR_WRAP(err);
     }
