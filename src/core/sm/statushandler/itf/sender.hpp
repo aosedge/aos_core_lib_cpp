@@ -32,6 +32,14 @@ public:
      * @return Error.
      */
     virtual Error SendInstanceStatus(const InstanceStatus& status) = 0;
+
+    /**
+     * Sends node instances statuses.
+     *
+     * @param statuses node instances statuses.
+     * @return Error.
+     */
+    virtual Error SendNodeInstancesStatuses(const Array<InstanceStatus>& statuses) = 0;
 };
 
 /** @}*/

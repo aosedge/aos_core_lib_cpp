@@ -27,6 +27,14 @@ public:
      * @return Error.
      */
     virtual Error SetOtherNodesInstancesStatuses(const Array<InstanceStatus>& statuses) = 0;
+
+    /**
+     * Sets status of other node instance.
+     *
+     * @param status instance status.
+     * @return Error.
+     */
+    virtual Error SetOtherNodeInstanceStatus(const InstanceStatus& status) = 0;
 };
 
 /** @}*/
