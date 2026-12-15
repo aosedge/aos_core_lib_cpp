@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <memory>
+
 #include <gtest/gtest.h>
 
 #include <core/common/ocispec/itf/ocispec.hpp>
@@ -132,6 +134,55 @@ TEST_F(OCISpecTest, CreateExampleRuntimeConfig)
     namespaces.EmplaceBack(LinuxNamespaceEnum::eCgroup);
 
     EXPECT_EQ(runtimeConfig->mLinux->mNamespaces, namespaces);
+}
+
+TEST_F(OCISpecTest, RuntimeDependencyCompare)
+{
+    RuntimeDependency dep1;
+
+    dep1.mItemID   = "item1";
+    dep1.mVersions = ">=1.0.0";
+
+    EXPECT_EQ(dep1.mCondition, DependencyConditionEnum::eStarted);
+    EXPECT_FALSE(dep1.mIncludePreRelease);
+
+    auto dep2 = dep1;
+
+    EXPECT_TRUE(dep1 == dep2);
+    EXPECT_FALSE(dep1 != dep2);
+
+    dep2.mCondition = DependencyConditionEnum::eHealthy;
+
+    EXPECT_FALSE(dep1 == dep2);
+    EXPECT_TRUE(dep1 != dep2);
+
+    dep2                    = dep1;
+    dep2.mIncludePreRelease = true;
+
+    EXPECT_NE(dep1, dep2);
+
+    auto config1 = std::make_unique<ItemConfig>();
+    auto config2 = std::make_unique<ItemConfig>();
+
+    ASSERT_TRUE(config1->mDependencies.PushBack(dep1).IsNone());
+
+    EXPECT_NE(*config1, *config2);
+
+    ASSERT_TRUE(config2->mDependencies.PushBack(dep1).IsNone());
+
+    EXPECT_EQ(*config1, *config2);
+}
+
+TEST_F(OCISpecTest, DependencyConditionToString)
+{
+    EXPECT_STREQ(DependencyCondition(DependencyConditionEnum::eStarted).ToString().CStr(), "started");
+    EXPECT_STREQ(DependencyCondition(DependencyConditionEnum::eHealthy).ToString().CStr(), "healthy");
+    EXPECT_STREQ(DependencyCondition(DependencyConditionEnum::eCompleted).ToString().CStr(), "completed");
+
+    DependencyCondition condition;
+
+    ASSERT_TRUE(condition.FromString("completed").IsNone());
+    EXPECT_EQ(condition, DependencyConditionEnum::eCompleted);
 }
 
 } // namespace aos::oci
