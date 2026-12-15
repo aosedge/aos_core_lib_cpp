@@ -4,48 +4,56 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef AOS_CORE_SM_LAUNCHER_TESTS_STUBS_SENDERSTUB_HPP_
-#define AOS_CORE_SM_LAUNCHER_TESTS_STUBS_SENDERSTUB_HPP_
+#ifndef AOS_CORE_SM_LAUNCHER_TESTS_STUBS_STATUSHANDLERSTUB_HPP_
+#define AOS_CORE_SM_LAUNCHER_TESTS_STUBS_STATUSHANDLERSTUB_HPP_
 
 #include <condition_variable>
 #include <mutex>
 #include <queue>
 
-#include <core/sm/launcher/itf/sender.hpp>
+#include <core/common/statushandler/itf/handler.hpp>
+#include <core/common/types/instance.hpp>
 
 namespace aos::sm::launcher {
 
 /**
- * Sender stub.
+ * Status handler stub: queues the set node instances statuses and each set instance status.
  */
-class SenderStub : public SenderItf {
+class StatusHandlerStub : public aos::statushandler::HandlerItf {
 public:
-    void SetSendError(const Error& err)
+    void SetError(const Error& err)
     {
         std::lock_guard lock {mMutex};
 
-        mSendError = err;
+        mError = err;
     }
 
-    Error SendNodeInstancesStatuses(const Array<aos::InstanceStatus>& statuses) override
+    Error SetInstanceStatus(const aos::InstanceStatus& status) override
     {
+        std::lock_guard lock {mMutex};
+
+        InstanceStatusArray statuses;
+
+        statuses.PushBack(status);
+        mStatusesQueue.push(statuses);
+        mCondVar.notify_one();
+
+        return mError;
+    }
+
+    Error SetNodeInstancesStatuses(const String& nodeID, const Array<aos::InstanceStatus>& statuses) override
+    {
+        (void)nodeID;
+
         std::lock_guard lock {mMutex};
 
         mStatusesQueue.push(statuses);
         mCondVar.notify_one();
 
-        return mSendError;
+        return mError;
     }
 
-    Error SendUpdateInstancesStatuses(const Array<aos::InstanceStatus>& statuses) override
-    {
-        std::lock_guard lock {mMutex};
-
-        mStatusesQueue.push(statuses);
-        mCondVar.notify_one();
-
-        return mSendError;
-    }
+    Error ClearOrphanStatuses() override { return ErrorEnum::eNone; }
 
     Error WaitStatuses(Array<InstanceStatus>& statuses, Duration timeout)
     {
@@ -62,11 +70,18 @@ public:
         return ErrorEnum::eNone;
     }
 
+    void ClearStatuses()
+    {
+        std::lock_guard lock {mMutex};
+
+        mStatusesQueue = {};
+    }
+
 private:
     std::mutex                      mMutex;
     std::condition_variable         mCondVar;
     std::queue<InstanceStatusArray> mStatusesQueue;
-    Error                           mSendError;
+    Error                           mError;
 };
 
 } // namespace aos::sm::launcher

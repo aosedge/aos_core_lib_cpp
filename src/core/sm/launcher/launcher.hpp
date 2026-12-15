@@ -13,6 +13,7 @@
 #include <core/common/instancestatusprovider/itf/instancestatusprovider.hpp>
 #include <core/common/monitoring/itf/instanceinfoprovider.hpp>
 #include <core/common/ocispec/itf/ocispec.hpp>
+#include <core/common/statushandler/itf/handler.hpp>
 #include <core/common/tools/map.hpp>
 #include <core/common/tools/memory.hpp>
 #include <core/common/tools/thread.hpp>
@@ -27,7 +28,6 @@
 #include "itf/launcher.hpp"
 #include "itf/runtime.hpp"
 #include "itf/runtimeinfoprovider.hpp"
-#include "itf/sender.hpp"
 #include "itf/storage.hpp"
 
 namespace aos::sm::launcher {
@@ -52,7 +52,7 @@ public:
      * @param runtimes available runtimes.
      * @param imageManager image manager.
      * @param itemStatusProvider item status provider.
-     * @param statusSender sender.
+     * @param statusHandler instance status handler.
      * @param storage storage.
      * @param ociSpec OCI spec.
      * @param itemInfoProvider item info provider.
@@ -64,8 +64,8 @@ public:
      * @return Error.
      */
     Error Init(AllocatorItf& allocator, const Array<RuntimeItf*>& runtimes, imagemanager::ImageManagerItf& imageManager,
-        common::imagemanager::ItemStatusProviderItf& itemStatusProvider, SenderItf& sender, StorageItf& storage,
-        oci::OCISpecItf& ociSpec, common::imagemanager::ItemInfoProviderItf& itemInfoProvider,
+        common::imagemanager::ItemStatusProviderItf& itemStatusProvider, aos::statushandler::HandlerItf& statusHandler,
+        StorageItf& storage, oci::OCISpecItf& ociSpec, common::imagemanager::ItemInfoProviderItf& itemInfoProvider,
         cloudconnection::CloudConnectionItf& cloudConnection, networkmanager::NetworkManagerItf& networkManager,
         InstanceIDProviderItf& instanceIDProvider, resourcemanager::ResourceInfoProviderItf& resourceInfoProvider);
 
@@ -249,7 +249,8 @@ private:
     Optional<Duration>  GetMinOfflineTTL() const;
     void                StartTTLTimer();
     void                StopExpiredInstances(UniqueLock<Mutex>& lock);
-    void                SendNodeInstancesStatuses();
+    void                SetNodeInstancesStatuses();
+    void                UpdateRuntimeStatus(const InstanceStatus& status);
     Error               InitInstances(const Array<InstanceInfo>& instancesInfo);
 
     static const InstallItem* FindInstallItem(const Array<InstallItem>& items, const InstanceInfo& instance);
@@ -272,7 +273,7 @@ private:
     imagemanager::ImageManagerItf*                                        mImageManager {};
     common::imagemanager::ItemStatusProviderItf*                          mItemStatusProvider {};
     StorageItf*                                                           mStorage {};
-    SenderItf*                                                            mSender {};
+    aos::statushandler::HandlerItf*                                       mStatusHandler {};
     oci::OCISpecItf*                                                      mOCISpec {};
     common::imagemanager::ItemInfoProviderItf*                            mItemInfoProvider {};
     cloudconnection::CloudConnectionItf*                                  mCloudConnection {};

@@ -16,7 +16,7 @@ namespace aos::sm::launcher {
 
 Error Launcher::Init(AllocatorItf& allocator, const Array<RuntimeItf*>& runtimes,
     imagemanager::ImageManagerItf& imageManager, common::imagemanager::ItemStatusProviderItf& itemStatusProvider,
-    SenderItf& sender, StorageItf& storage, oci::OCISpecItf& ociSpec,
+    aos::statushandler::HandlerItf& statusHandler, StorageItf& storage, oci::OCISpecItf& ociSpec,
     common::imagemanager::ItemInfoProviderItf& itemInfoProvider, cloudconnection::CloudConnectionItf& cloudConnection,
     networkmanager::NetworkManagerItf& networkManager, InstanceIDProviderItf& instanceIDProvider,
     resourcemanager::ResourceInfoProviderItf& resourceInfoProvider)
@@ -34,7 +34,7 @@ Error Launcher::Init(AllocatorItf& allocator, const Array<RuntimeItf*>& runtimes
     mImageManager         = &imageManager;
     mItemStatusProvider   = &itemStatusProvider;
     mStorage              = &storage;
-    mSender               = &sender;
+    mStatusHandler        = &statusHandler;
     mOCISpec              = &ociSpec;
     mItemInfoProvider     = &itemInfoProvider;
     mCloudConnection      = &cloudConnection;
@@ -261,11 +261,16 @@ Error Launcher::OnInstancesStatusesReceived(const Array<InstanceStatus>& statuse
             if (auto storeErr = HandleComponentStatus(status); err.IsNone() && !storeErr.IsNone()) {
                 err = AOS_ERROR_WRAP(storeErr);
             }
+
+            UpdateRuntimeStatus(status);
         }
 
+        // On first start, the statuses are set by the node instances statuses when the start is finished.
         if (!mFirstStart) {
-            if (auto sendErr = mSender->SendUpdateInstancesStatuses(statuses); err.IsNone() && !sendErr.IsNone()) {
-                err = AOS_ERROR_WRAP(sendErr);
+            for (const auto& status : statuses) {
+                if (auto setErr = mStatusHandler->SetInstanceStatus(status); err.IsNone() && !setErr.IsNone()) {
+                    err = AOS_ERROR_WRAP(setErr);
+                }
             }
         }
     }
@@ -633,9 +638,9 @@ void Launcher::StopExpiredInstances(UniqueLock<Mutex>& lock)
     (void)lock.Lock();
 }
 
-void Launcher::SendNodeInstancesStatuses()
+void Launcher::SetNodeInstancesStatuses()
 {
-    LOG_INF() << "Send node instances statuses" << Log::Field("count", mInstances.Size());
+    LOG_INF() << "Set node instances statuses" << Log::Field("count", mInstances.Size());
 
     auto statuses = MakeUnique<InstanceStatusArray>(mAllocator);
     if (!statuses) {
@@ -655,9 +660,24 @@ void Launcher::SendNodeInstancesStatuses()
         }
     }
 
-    if (auto err = mSender->SendNodeInstancesStatuses(*statuses); !err.IsNone()) {
-        LOG_ERR() << "Failed to send node instances statuses" << Log::Field(err);
+    // Empty node ID means the local node.
+    if (auto err = mStatusHandler->SetNodeInstancesStatuses("", *statuses); !err.IsNone()) {
+        LOG_ERR() << "Failed to set node instances statuses" << Log::Field(err);
     }
+}
+
+void Launcher::UpdateRuntimeStatus(const InstanceStatus& status)
+{
+    // Node instances statuses are taken from the instances data, so they must keep the state reported by the runtime.
+    auto instance = mInstances.FindIf([&status](const InstanceData& instance) {
+        return static_cast<const InstanceIdent&>(instance.mInfo) == static_cast<const InstanceIdent&>(status);
+    });
+    if (instance == mInstances.end()) {
+        return;
+    }
+
+    instance->mStatus.mState = status.mState;
+    instance->mStatus.mError = status.mError;
 }
 
 Error Launcher::HandleComponentStatus(const aos::InstanceStatus& status)
@@ -803,14 +823,12 @@ void Launcher::RunInstancesImpl(Array<InstanceIdent>& stopInstances, const Array
     LOG_INF() << "[profiling] Run instances begin" << Log::Field("stopCount", stopInstances.Size())
               << Log::Field("startCount", startInstances.Size());
 
-    // On module start, the statuses are got by the modules started after the launcher, so they are sent only if they
-    // are changed by the recovery.
+    // The status handler gets the node instances statuses after each launch: on module start, the modules started
+    // after the launcher get them from the status handler once the launch is finished.
     auto sendStatus = DeferRelease(&mInstances, [this](Array<InstanceData>*) {
         LockGuard lock {mMutex};
 
-        if (!mFirstStart || mModuleStartRecovery) {
-            SendNodeInstancesStatuses();
-        }
+        SetNodeInstancesStatuses();
 
         mFirstStart = false;
     });
@@ -889,6 +907,8 @@ void Launcher::RunInstancesImpl(Array<InstanceIdent>& stopInstances, const Array
 
         if (mInstances.FindIf([](const InstanceData& instance) { return instance.mBrokenItem; }) != mInstances.end()) {
             mModuleStartRecovery = true;
+
+            SetNodeInstancesStatuses();
 
             if (auto err = mCondVar.NotifyAll(); !err.IsNone()) {
                 LOG_ERR() << "Can't notify launcher" << Log::Field(AOS_ERROR_WRAP(err));
