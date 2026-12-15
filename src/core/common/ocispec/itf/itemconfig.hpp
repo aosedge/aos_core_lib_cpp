@@ -21,6 +21,16 @@ namespace aos::oci {
 constexpr auto cMaxNumRunners = AOS_CONFIG_OCISPEC_MAX_NUM_RUNTIMES;
 
 /**
+ * Max number of runtime dependencies.
+ */
+constexpr auto cMaxNumRuntimeDeps = AOS_CONFIG_OCISPEC_MAX_NUM_RUNTIME_DEPS;
+
+/**
+ * Runtime dependency versions len.
+ */
+constexpr auto cVersionsDepsLen = AOS_CONFIG_OCISPEC_VERSIONS_DEPS_LEN;
+
+/**
  * Service quotas.
  */
 struct ServiceQuotas {
@@ -144,6 +154,63 @@ using BalancingPolicyEnum = BalancingPolicyType::Enum;
 using BalancingPolicy     = EnumStringer<BalancingPolicyType>;
 
 /**
+ * Runtime dependency condition.
+ */
+class DependencyConditionType {
+public:
+    enum class Enum {
+        eStarted,
+        eHealthy,
+        eCompleted,
+    };
+
+    static const Array<const char* const> GetStrings()
+    {
+        static const char* const sStrings[] = {
+            "started",
+            "healthy",
+            "completed",
+        };
+
+        return Array<const char* const>(sStrings, ArraySize(sStrings));
+    };
+};
+
+using DependencyConditionEnum = DependencyConditionType::Enum;
+using DependencyCondition     = EnumStringer<DependencyConditionType>;
+
+/**
+ * Runtime dependency. The dependency item is identified by its type and ID.
+ */
+struct RuntimeDependency {
+    UpdateItemType                 mType;
+    StaticString<cIDLen>           mItemID;
+    StaticString<cVersionsDepsLen> mVersions;
+    bool                           mAllowPrerelease {};
+    DependencyCondition            mCondition;
+
+    /**
+     * Compares runtime dependency.
+     *
+     * @param rhs dependency to compare.
+     * @return bool.
+     */
+    bool operator==(const RuntimeDependency& rhs) const
+    {
+        return mType == rhs.mType && mItemID == rhs.mItemID && mVersions == rhs.mVersions
+            && mAllowPrerelease == rhs.mAllowPrerelease && mCondition == rhs.mCondition;
+    }
+
+    /**
+     * Compares runtime dependency.
+     *
+     * @param rhs dependency to compare.
+     * @return bool.
+     */
+    bool operator!=(const RuntimeDependency& rhs) const { return !operator==(rhs); }
+};
+
+/**
  * Item configuration.
  */
 struct ItemConfig {
@@ -162,6 +229,7 @@ struct ItemConfig {
     ResourceInfos                                                                  mResources;
     StaticArray<FunctionServicePermissions, cFuncServiceMaxCount>                  mPermissions;
     Optional<AlertRules>                                                           mAlertRules;
+    StaticArray<RuntimeDependency, cMaxNumRuntimeDeps>                             mRuntimesDeps;
 
     /**
      * Compares item config.
@@ -178,7 +246,7 @@ struct ItemConfig {
             && lhs.mOfflineTTL == rhs.mOfflineTTL && lhs.mPermissions == rhs.mPermissions
             && lhs.mResources == rhs.mResources && lhs.mQuotas == rhs.mQuotas
             && lhs.mAllowedConnections == rhs.mAllowedConnections && lhs.mRequestedResources == rhs.mRequestedResources
-            && lhs.mAlertRules == rhs.mAlertRules;
+            && lhs.mAlertRules == rhs.mAlertRules && lhs.mRuntimesDeps == rhs.mRuntimesDeps;
     };
 
     /**
