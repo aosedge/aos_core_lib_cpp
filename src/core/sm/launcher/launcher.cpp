@@ -29,6 +29,17 @@ bool IsDependencySatisfied(const oci::RuntimeDependency& dependency, const Insta
     return err.IsNone() && match;
 }
 
+// The priority only orders the instances on CM, so the instance isn't restarted when only its priority is changed.
+bool IsRestartRequired(const InstanceInfo& current, const InstanceInfo& desired)
+{
+    return static_cast<const InstanceIdent&>(current) != static_cast<const InstanceIdent&>(desired)
+        || current.mManifestDigest != desired.mManifestDigest || current.mRuntimeID != desired.mRuntimeID
+        || current.mOwnerID != desired.mOwnerID || current.mSubjectType != desired.mSubjectType
+        || current.mUID != desired.mUID || current.mGID != desired.mGID || current.mStoragePath != desired.mStoragePath
+        || current.mStatePath != desired.mStatePath || current.mEnvVars != desired.mEnvVars
+        || current.mMonitoringParams != desired.mMonitoringParams || current.mPersistent != desired.mPersistent;
+}
+
 } // namespace
 
 /***********************************************************************************************************************
@@ -1065,7 +1076,7 @@ Error Launcher::GetRunInstancesStatuses(const Array<InstanceInfo>& instances, co
         auto info = instances.FindIf([&instance](const InstanceInfo& info) {
             return static_cast<const InstanceIdent&>(info) == static_cast<const InstanceIdent&>(instance.mInfo);
         });
-        if (info == instances.end() || *info == instance.mInfo) {
+        if (info == instances.end() || !IsRestartRequired(instance.mInfo, *info)) {
             continue;
         }
 
@@ -1910,7 +1921,7 @@ Error Launcher::AppendInstancesWithModifiedParams(
             continue;
         }
 
-        if (instanceData->mInfo == startInstance) {
+        if (!IsRestartRequired(instanceData->mInfo, startInstance)) {
             continue;
         }
 

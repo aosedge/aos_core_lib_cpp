@@ -139,7 +139,8 @@ instances statuses synchronously:
 * an instance that is stopped isn't included.
 
 Then launcher processes the request asynchronously. It stops the node instances that aren't in the desired set, except
-the persistent ones, and the instances with modified parameters, and removes them from storage and local cache.
+the persistent ones, and the instances with modified parameters, and removes them from storage and local cache. The
+priority isn't used by SM, so an instance whose priority only is changed isn't restarted.
 It then removes unused update items and installs required items, once per item ID and version.
 If reading the item statuses fails, launcher logs the error and attempts to install all required items.
 

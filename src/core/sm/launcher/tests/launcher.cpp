@@ -1094,7 +1094,7 @@ TEST_F(LauncherTest, RunInstancesReturnsInitialStatuses)
     auto       modifiedInfo = cStoredInfos[1];
     const auto cNewInfo     = CreateInstanceInfo("item3", 3, "1.0.0", "runtime1");
 
-    modifiedInfo.mPriority = cStoredInfos[1].mPriority + 1;
+    modifiedInfo.mUID = cStoredInfos[1].mUID + 1;
 
     mStorage.Init(cStoredInfos);
 
@@ -1147,6 +1147,49 @@ TEST_F(LauncherTest, RunInstancesReturnsInitialStatuses)
 
         EXPECT_EQ(status->mState, InstanceStateEnum::eActive) << info;
     }
+
+    err = mLauncher.Stop();
+    EXPECT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+}
+
+TEST_F(LauncherTest, RunInstancesDoesNotRestartInstanceWithModifiedPriority)
+{
+    const std::vector cStoredInfos = {
+        CreateInstanceInfo("item0", 0, "1.0.0", "runtime0"),
+    };
+    auto modifiedInfo = cStoredInfos[0];
+
+    modifiedInfo.mPriority = cStoredInfos[0].mPriority + 1;
+
+    mStorage.Init(cStoredInfos);
+
+    ExpectInstanceIDs();
+    ExpectStartStopInstances();
+
+    StartLauncher();
+    ASSERT_FALSE(HasFatalFailure());
+
+    // The running instance isn't stopped.
+    EXPECT_CALL(mRuntime0, StopInstance).Times(0);
+    EXPECT_CALL(mItemStatusProvider, GetItemsStatuses).WillRepeatedly(Invoke(ItemsInstalled({"item0"})));
+
+    const std::vector cInstances = {modifiedInfo};
+
+    mStatusHandler.ClearStatuses();
+
+    auto err = mLauncher.RunInstances(Array<InstanceInfo>(cInstances.data(), cInstances.size()), mRunStatuses);
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    ASSERT_EQ(mRunStatuses.Size(), 1);
+    EXPECT_EQ(mRunStatuses[0].mState, InstanceStateEnum::eActive);
+
+    err = mStatusHandler.WaitStatuses(mReceivedStatuses, cWaitTimeout);
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    ASSERT_EQ(mReceivedStatuses.Size(), 1);
+    EXPECT_EQ(mReceivedStatuses[0].mState, InstanceStateEnum::eActive);
+
+    EXPECT_CALL(mRuntime0, StopInstance).WillRepeatedly(Return(ErrorEnum::eNone));
 
     err = mLauncher.Stop();
     EXPECT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
