@@ -14,6 +14,7 @@
 #include <core/common/monitoring/itf/instanceinfoprovider.hpp>
 #include <core/common/ocispec/itf/ocispec.hpp>
 #include <core/common/statushandler/itf/handler.hpp>
+#include <core/common/statushandler/itf/provider.hpp>
 #include <core/common/tools/map.hpp>
 #include <core/common/tools/memory.hpp>
 #include <core/common/tools/thread.hpp>
@@ -43,7 +44,8 @@ class Launcher : public LauncherItf,
                  public InstanceStatusReceiverItf,
                  public RuntimeInfoProviderItf,
                  public monitoring::InstanceInfoProviderItf,
-                 private cloudconnection::ConnectionListenerItf {
+                 private cloudconnection::ConnectionListenerItf,
+                 private aos::statushandler::ListenerItf {
 public:
     /**
      * Initializes launcher.
@@ -53,6 +55,7 @@ public:
      * @param imageManager image manager.
      * @param itemStatusProvider item status provider.
      * @param statusHandler instance status handler.
+     * @param statusProvider instance status provider.
      * @param storage storage.
      * @param ociSpec OCI spec.
      * @param itemInfoProvider item info provider.
@@ -65,7 +68,8 @@ public:
      */
     Error Init(AllocatorItf& allocator, const Array<RuntimeItf*>& runtimes, imagemanager::ImageManagerItf& imageManager,
         common::imagemanager::ItemStatusProviderItf& itemStatusProvider, aos::statushandler::HandlerItf& statusHandler,
-        StorageItf& storage, oci::OCISpecItf& ociSpec, common::imagemanager::ItemInfoProviderItf& itemInfoProvider,
+        aos::statushandler::ProviderItf& statusProvider, StorageItf& storage, oci::OCISpecItf& ociSpec,
+        common::imagemanager::ItemInfoProviderItf& itemInfoProvider,
         cloudconnection::CloudConnectionItf& cloudConnection, networkmanager::NetworkManagerItf& networkManager,
         InstanceIDProviderItf& instanceIDProvider, resourcemanager::ResourceInfoProviderItf& resourceInfoProvider);
 
@@ -167,6 +171,8 @@ private:
         StaticString<cIDLen> mInstanceID;
         Duration             mOfflineTTL;
         bool                 mConfigsLoaded {};
+        bool                 mHasDependencies {};
+        bool                 mWasActive {};
         bool                 mBrokenItem {};
     };
 
@@ -186,12 +192,17 @@ private:
     static constexpr auto cMaxNumSubscribers    = 4;
     static constexpr auto cCancelInstallsPeriod = Time::cMilliseconds * 100;
 
-    void  OnConnect() override;
-    void  OnDisconnect() override;
-    void  RunRebootThread();
-    void  HandleOfflineTTLs();
-    Error LoadInstanceData(InstanceData& instanceData);
-    Error HandleComponentStatus(const aos::InstanceStatus& status);
+    void               OnConnect() override;
+    void               OnDisconnect() override;
+    void               OnInstanceStatusChanged(const InstanceStatus& status) override;
+    void               RunRebootThread();
+    void               RunDependencyThread();
+    void               StartDependentInstances();
+    Error              LaunchInstance(RuntimeItf* runtime, InstanceData& instanceData);
+    RetWithError<bool> CheckDependencies(const InstanceInfo& instance);
+    void               HandleOfflineTTLs();
+    Error              LoadInstanceData(InstanceData& instanceData);
+    Error              HandleComponentStatus(const aos::InstanceStatus& status);
     Error GetStopInstances(const Array<InstanceInfo>& instances, Array<InstanceIdent>& stopInstances) const;
     Error GetRunInstancesStatuses(const Array<InstanceInfo>& instances, const Array<InstanceIdent>& stopInstances,
         Array<InstanceStatus>& statuses) const;
@@ -221,6 +232,7 @@ private:
     Error AppendInstancesWithModifiedParams(
         const Array<InstanceInfo>& startInstances, Array<InstanceIdent>& stopInstances);
     Error StartLaunch();
+    void  WaitDependencyStart();
     void  FinishLaunch();
     void  GetRemoveUpdateItems(const Array<InstanceIdent>& stopInstances, const Array<InstanceInfo>& startInstances,
          Array<UpdateItemInfo>& removeItems);
@@ -259,6 +271,14 @@ private:
     StaticArray<instancestatusprovider::ListenerItf*, cMaxNumSubscribers> mSubscribers;
     Thread<cThreadTaskSize>                                               mThread;
     Thread<cThreadTaskSize>                                               mRebootThread;
+    Thread<cThreadTaskSize>                                               mDependencyThread;
+    Mutex                                                                 mDependencyMutex;
+    Mutex                                                                 mDependencyCheckMutex;
+    ConditionalVariable                                                   mDependencyCondVar;
+    bool                                                                  mDependencyThreadRunning {};
+    bool                                                                  mDependenciesChanged {};
+    bool                                                                  mDependencyStartInProgress {};
+    bool                                                                  mStopDependencyStart {};
     Timer                                                                 mOfflineTTLHandler;
     ThreadPool<cMaxNumConcurrentItems, cMaxNumInstances, cThreadTaskSize> mLaunchPool;
     ThreadPool<cMaxNumConcurrentItems, cMaxNumInstances, cThreadTaskSize> mOfflineTTLPool;
@@ -274,6 +294,7 @@ private:
     common::imagemanager::ItemStatusProviderItf*                          mItemStatusProvider {};
     StorageItf*                                                           mStorage {};
     aos::statushandler::HandlerItf*                                       mStatusHandler {};
+    aos::statushandler::ProviderItf*                                      mStatusProvider {};
     oci::OCISpecItf*                                                      mOCISpec {};
     common::imagemanager::ItemInfoProviderItf*                            mItemInfoProvider {};
     cloudconnection::CloudConnectionItf*                                  mCloudConnection {};

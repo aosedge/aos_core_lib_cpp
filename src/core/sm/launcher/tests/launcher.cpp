@@ -7,12 +7,15 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <functional>
 #include <future>
 #include <list>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <tuple>
 
 #include <gmock/gmock.h>
@@ -168,6 +171,28 @@ auto ItemsInstalled(std::vector<std::string> itemIDs)
     };
 }
 
+// The manifest digest carries the item ID to provide the item configs of different items.
+InstanceInfo CreateDependentInfo(const char* itemID)
+{
+    auto info = CreateInstanceInfo(itemID, 0, "1.0.0", "runtime0");
+
+    info.mManifestDigest = itemID;
+
+    return info;
+}
+
+oci::RuntimeDependency CreateDependency(const char* itemID, const char* versions = "",
+    oci::DependencyConditionEnum condition = oci::DependencyConditionEnum::eStarted)
+{
+    oci::RuntimeDependency dep;
+
+    dep.mItemID    = itemID;
+    dep.mVersions  = versions;
+    dep.mCondition = condition;
+
+    return dep;
+}
+
 } // namespace
 
 /***********************************************************************************************************************
@@ -230,8 +255,8 @@ protected:
     Error InitLauncher()
     {
         return mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
-            mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
-            mResourceInfoProvider);
+            mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager,
+            mInstanceIDProvider, mResourceInfoProvider);
     }
 
     void StartLauncher()
@@ -244,6 +269,55 @@ protected:
 
         err = mLauncher.GetInstancesStatuses(mReceivedStatuses);
         ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+    }
+
+    void ExpectItemDependencies(
+        const std::map<std::string, std::vector<oci::RuntimeDependency>>& deps, std::vector<std::string> itemIDs)
+    {
+        // The blob paths carry the item ID to provide the item configs of different items.
+        EXPECT_CALL(mItemInfoProvider, GetBlobPath).WillRepeatedly(Invoke([](const String& digest, String& path) {
+            return path.Assign(digest);
+        }));
+        EXPECT_CALL(mOCISpec, LoadImageManifest)
+            .WillRepeatedly(Invoke([this](const String& path, oci::ImageManifest& manifest) {
+                manifest = mImageManifest;
+
+                manifest.mItemConfig->mDigest = path;
+
+                return ErrorEnum::eNone;
+            }));
+        EXPECT_CALL(mOCISpec, LoadItemConfig)
+            .WillRepeatedly(Invoke([this, deps](const String& path, oci::ItemConfig& itemConfig) {
+                itemConfig = mItemConfig;
+
+                if (auto it = deps.find(path.CStr()); it != deps.end()) {
+                    for (const auto& dep : it->second) {
+                        itemConfig.mRuntimesDeps.PushBack(dep);
+                    }
+                }
+
+                return ErrorEnum::eNone;
+            }));
+        EXPECT_CALL(mItemStatusProvider, GetItemsStatuses).WillRepeatedly(Invoke(ItemsInstalled(std::move(itemIDs))));
+    }
+
+    bool WaitInstanceState(const InstanceIdent& instance, InstanceState state)
+    {
+        for (auto start = std::chrono::steady_clock::now();
+             std::chrono::steady_clock::now() - start < std::chrono::seconds(5);
+             std::this_thread::sleep_for(std::chrono::milliseconds(10))) {
+            auto statuses = std::make_unique<InstanceStatusArray>();
+
+            if (!mLauncher.GetInstancesStatuses(*statuses).IsNone()) {
+                continue;
+            }
+
+            if (auto status = FindStatus(instance, *statuses); status && status->mState == state) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     void ExpectStartStopInstances()
@@ -411,9 +485,9 @@ protected:
 
 TEST_F(LauncherTest, NoStoredInstancesOnModuleStart)
 {
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.Start();
@@ -439,9 +513,9 @@ TEST_F(LauncherTest, InitInstances)
 
     mStorage.Init(cStoredInfos);
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     EXPECT_CALL(mRuntime0, InitInstances(Array<InstanceInfo>(&cRuntime0Infos.front(), cRuntime0Infos.size())))
@@ -518,9 +592,9 @@ TEST_F(LauncherTest, SendActiveComponentNodeInstancesStatusOnModuleStart)
         return ErrorEnum::eNone;
     }));
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.Start();
@@ -569,9 +643,9 @@ TEST_F(LauncherTest, DoNotSendUpdateInstancesStatusesBeforeModuleStart)
         return ErrorEnum::eNone;
     }));
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.Start();
@@ -614,9 +688,9 @@ TEST_F(LauncherTest, LauncherStartsStoredInstancesOnModuleStart)
 
     mStorage.Init(cStoredInfos);
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     EXPECT_CALL(mRuntime0, StartInstance).WillOnce(Invoke([](const InstanceInfo& instance, InstanceStatus& status) {
@@ -661,9 +735,9 @@ TEST_F(LauncherTest, StartNetworks_FlushFailure_FailsInstance)
 
     mStorage.Init(cStoredInfos);
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     EXPECT_CALL(mInstanceIDProvider, GetInstanceID)
@@ -729,9 +803,9 @@ TEST_F(LauncherTest, StopInstancesWithExpiredOfflineTTL)
 
     mStorage.Init(cStoredInfos);
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     EXPECT_CALL(mRuntime0, StartInstance).WillOnce(Invoke([](const InstanceInfo& instance, InstanceStatus& status) {
@@ -807,9 +881,9 @@ TEST_F(LauncherTest, StopInstancesWithExpiredOfflineTTLOnModuleStart)
 
     mStorage.Init(cStoredInfos);
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     std::promise<void> stopPromise;
@@ -850,9 +924,9 @@ TEST_F(LauncherTest, InstallUpdateItemFailed)
     const Array<InstanceInfo> cInstances(cInstanceInfos.data(), cInstanceInfos.size());
     const Error               cInstallError(ErrorEnum::eFailed, "update item install failed");
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.Start();
@@ -937,9 +1011,9 @@ TEST_F(LauncherTest, InstalledItemsReadFailedAndFailedInstanceRemoved)
     };
     const Array<InstanceInfo> cInstances(cInstanceInfos.data(), cInstanceInfos.size());
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
     err = mLauncher.Start();
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
@@ -1130,9 +1204,9 @@ TEST_F(LauncherTest, UpdateInstances)
 
     mStorage.Init(cStoredInfos);
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     EXPECT_CALL(mRuntime0, StartInstance).WillOnce(Invoke([](const InstanceInfo& instance, InstanceStatus& status) {
@@ -1238,9 +1312,9 @@ TEST_F(LauncherTest, UpdateInstancesRestartsInstancesWithModifiedParams)
 
     mStorage.Init(cStoredInfos);
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     EXPECT_CALL(mRuntime0, StartInstance).WillOnce(Invoke([](const InstanceInfo& instance, InstanceStatus& status) {
@@ -1312,9 +1386,9 @@ TEST_F(LauncherTest, UpdateInstancesInstallsOnlyNotInstalledItems)
     };
     const Array<InstanceInfo> cStartInstances(&cStartInstanceInfos.front(), cStartInstanceInfos.size());
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.Start();
@@ -1377,9 +1451,9 @@ TEST_F(LauncherTest, UpdateInstancesInstallsOnlyNotInstalledItems)
 
 TEST_F(LauncherTest, StopCancelsItemsBeingInstalled)
 {
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.Start();
@@ -1398,9 +1472,9 @@ TEST_F(LauncherTest, StopCancelsItemsRequestedAfterCancel)
     };
     const Array<InstanceInfo> cStartInstances(&cStartInstanceInfos.front(), cStartInstanceInfos.size());
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.Start();
@@ -1455,9 +1529,9 @@ TEST_F(LauncherTest, RecoversItemsOfInstancesFailedWithIntegrityError)
     };
     const Array<InstanceInfo> cStartInstances(&cStartInstanceInfos.front(), cStartInstanceInfos.size());
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.Start();
@@ -1522,9 +1596,9 @@ TEST_F(LauncherTest, InstancesOfNotRecoveredItemFailWithRecoveryError)
     };
     const Array<InstanceInfo> cStartInstances(&cStartInstanceInfos.front(), cStartInstanceInfos.size());
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.Start();
@@ -1560,9 +1634,9 @@ TEST_F(LauncherTest, RecoversItemOncePerRequest)
     };
     const Array<InstanceInfo> cStartInstances(&cStartInstanceInfos.front(), cStartInstanceInfos.size());
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.Start();
@@ -1600,9 +1674,9 @@ TEST_F(LauncherTest, DoesNotRecoverItemsOfInstancesFailedWithOtherErrors)
     };
     const Array<InstanceInfo> cStartInstances(&cStartInstanceInfos.front(), cStartInstanceInfos.size());
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.Start();
@@ -1639,9 +1713,9 @@ TEST_F(LauncherTest, RecoversItemFailedOnModuleStart)
 
     mStorage.Init(cStoredInfos);
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     // The start of the stored instance fails, as the item content is broken: the item is recovered on module start and
@@ -1690,9 +1764,9 @@ TEST_F(LauncherTest, RecoversItemWithBrokenConfigs)
     };
     const Array<InstanceInfo> cStartInstances(&cStartInstanceInfos.front(), cStartInstanceInfos.size());
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.Start();
@@ -1753,9 +1827,9 @@ TEST_F(LauncherTest, RecoversItemWithBrokenConfigsOncePerRequest)
     };
     const Array<InstanceInfo> cStartInstances(&cStartInstanceInfos.front(), cStartInstanceInfos.size());
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.Start();
@@ -1851,9 +1925,9 @@ TEST_F(LauncherTest, ModuleStartRecoveryDoesNotBlockStatusesAndRequests)
 
     mStorage.Init(cStoredInfos);
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     std::promise<void> installStarted;
@@ -1939,9 +2013,9 @@ TEST_F(LauncherTest, RecoversBrokenConfigsOnModuleStart)
 
     mStorage.Init(cStoredInfos);
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     // The configs read fails on the instance start, as the item content is broken. The item is recovered on module
@@ -2002,9 +2076,9 @@ TEST_F(LauncherTest, InstallFailureKeepsRunningInstance)
     };
     const Error cInstallError(ErrorEnum::eIntegrity, "update item install failed");
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.Start();
@@ -2068,9 +2142,9 @@ TEST_F(LauncherTest, ParallelUpdateInstancesDoesNotInterfere)
     const Array<InstanceInfo> cStartFirstInstance(&cStartInstanceInfos.front(), 1);
     const Array<InstanceInfo> cStartInstances(&cStartInstanceInfos.front(), cStartInstanceInfos.size());
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.Start();
@@ -2115,9 +2189,9 @@ TEST_F(LauncherTest, ParallelUpdateInstancesDoesNotInterfere)
 
 TEST_F(LauncherTest, GetInstancesStatusesReturnsEmptyArray)
 {
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     auto storedData = std::make_unique<InstanceInfoArray>();
@@ -2143,9 +2217,9 @@ TEST_F(LauncherTest, GetInstancesStatuses)
     };
     const Array<InstanceInfo> cStartInstances(&cStartInstanceInfos.front(), cStartInstanceInfos.size());
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     EXPECT_CALL(mRuntime0, StartInstance(cStartInstanceInfos[0], _))
@@ -2208,9 +2282,9 @@ TEST_F(LauncherTest, GetInstanceMonitoringParams)
 
     const Array<InstanceInfo> cStartInstances(&startInstance, 1);
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     EXPECT_CALL(mRuntime0, StartInstance(startInstance, _))
@@ -2267,9 +2341,9 @@ TEST_F(LauncherTest, GetInstanceMonitoringData)
     const Array<InstanceInfo> cStartInstances(&cInstanceInfo, 1);
     const auto                cMonitoringData = CreateMonitoringData(cInstanceInfo);
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.Start();
@@ -2315,9 +2389,9 @@ TEST_F(LauncherTest, GetInstanceMonitoringData)
 
 TEST_F(LauncherTest, GetRuntimesInfos)
 {
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.Start();
@@ -2349,9 +2423,9 @@ TEST_F(LauncherTest, OnInstanceStatusChanged)
 
     mStorage.Init({cInstanceInfo});
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.SubscribeListener(mStatusListener);
@@ -2396,9 +2470,9 @@ TEST_F(LauncherTest, RebootRuntimeOnStartInstance)
 
     mStorage.Init({cInstanceInfo});
 
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     EXPECT_CALL(mRuntime0, StartInstance).WillOnce(Invoke([&](const InstanceInfo& instance, InstanceStatus& status) {
@@ -2450,9 +2524,9 @@ TEST_F(LauncherTest, RebootRuntimeOnStartInstance)
 
 TEST_F(LauncherTest, RebootRuntime)
 {
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.SubscribeListener(mStatusListener);
@@ -2489,9 +2563,9 @@ TEST_F(LauncherTest, RebootRuntime)
 
 TEST_F(LauncherTest, OnInstancesStatusesReceived)
 {
-    auto err
-        = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler, mStorage,
-            mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
+    auto err = mLauncher.Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
+        mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
+        mResourceInfoProvider);
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
     err = mLauncher.SubscribeListener(mStatusListener);
@@ -2577,8 +2651,8 @@ TEST_F(LauncherTest, InitFailsOnTooManyRuntimes)
     }
 
     auto err = mLauncher.Init(mAllocator, Array<RuntimeItf*>(runtimes.data(), runtimes.size()), mImageManager,
-        mItemStatusProvider, mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager,
-        mInstanceIDProvider, mResourceInfoProvider);
+        mItemStatusProvider, mStatusHandler, mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection,
+        mNetworkManager, mInstanceIDProvider, mResourceInfoProvider);
     EXPECT_TRUE(err.Is(ErrorEnum::eNoMemory)) << tests::utils::ErrorToStr(err);
 }
 
@@ -3421,8 +3495,8 @@ TEST_F(LauncherTest, ModuleStartFailsInstanceOnConfigsAllocationError)
         auto launcher = std::make_unique<Launcher>();
 
         auto err = launcher->Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
-            mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
-            mResourceInfoProvider);
+            mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager,
+            mInstanceIDProvider, mResourceInfoProvider);
         ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
         mAllocator.Fail(size);
@@ -3559,8 +3633,8 @@ TEST_F(LauncherTest, ModuleStartRecoveryFailsInstanceIfRecoveryDoesNotHelp)
         auto launcher = std::make_unique<Launcher>();
 
         auto err = launcher->Init(mAllocator, GetRuntimesArray(), mImageManager, mItemStatusProvider, mStatusHandler,
-            mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager, mInstanceIDProvider,
-            mResourceInfoProvider);
+            mStatusHandler, mStorage, mOCISpec, mItemInfoProvider, mCloudConnection, mNetworkManager,
+            mInstanceIDProvider, mResourceInfoProvider);
         ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
 
         EXPECT_CALL(mRuntime0, StartInstance).Times(numStarts).WillRepeatedly(Return(ErrorEnum::eIntegrity));
@@ -4257,6 +4331,253 @@ TEST_F(LauncherTest, InstanceFailedToLoadConfigsOnModuleStartIsPreparedAgain)
 
     ASSERT_EQ(mReceivedStatuses.Size(), 1);
     EXPECT_EQ(mReceivedStatuses[0].mState, InstanceStateEnum::eActive);
+
+    err = mLauncher.Stop();
+    EXPECT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+}
+
+TEST_F(LauncherTest, RuntimeDependencies)
+{
+    // base: no dependencies, app: depends on local base, remote-user: depends on remote item of other node,
+    // done-user: depends on not supported completed condition.
+    const std::map<std::string, std::vector<oci::RuntimeDependency>> cDeps = {
+        {"app", {CreateDependency("base", ">=1.0.0,<2.0.0")}},
+        {"remote-user", {CreateDependency("remote", ">=1.1.0")}},
+        {"done-user", {CreateDependency("base", "", oci::DependencyConditionEnum::eCompleted)}},
+    };
+
+    const auto cBase       = CreateDependentInfo("base");
+    const auto cApp        = CreateDependentInfo("app");
+    const auto cRemoteUser = CreateDependentInfo("remote-user");
+    const auto cDoneUser   = CreateDependentInfo("done-user");
+
+    ExpectItemDependencies(cDeps, {"base", "app", "remote-user", "done-user"});
+
+    std::promise<void> remoteUserStarted;
+
+    EXPECT_CALL(mRuntime0, StartInstance)
+        .WillRepeatedly(Invoke([&](const InstanceInfo& instance, InstanceStatus& status) {
+            SetInstanceStatus(instance, InstanceStateEnum::eActive, status);
+
+            if (instance.mItemID == "remote-user") {
+                remoteUserStarted.set_value();
+            }
+
+            return ErrorEnum::eNone;
+        }));
+    EXPECT_CALL(mRuntime0, StopInstance).WillRepeatedly(Return(ErrorEnum::eNone));
+
+    StartLauncher();
+    ASSERT_FALSE(HasFatalFailure());
+
+    auto err = RunUpdate({}, {cBase, cApp, cRemoteUser, cDoneUser});
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    // The local dependency is started by the launch, so its dependent is started when the dependency status is set.
+    EXPECT_TRUE(WaitInstanceState(cBase, InstanceStateEnum::eActive));
+    EXPECT_TRUE(WaitInstanceState(cApp, InstanceStateEnum::eActive));
+
+    // The completed condition isn't supported.
+    EXPECT_TRUE(WaitInstanceState(cDoneUser, InstanceStateEnum::eFailed));
+
+    // The instance waits until the remote dependency of the matching version is active.
+    EXPECT_TRUE(WaitInstanceState(cRemoteUser, InstanceStateEnum::eDependency));
+
+    // The active instance of the dependency item ID but of another type doesn't satisfy the dependency.
+    auto remoteStatus
+        = CreateInstanceStatus(CreateInstanceInfo("remote", 0, "1.5.0", "runtime0", UpdateItemTypeEnum::eComponent),
+            InstanceStateEnum::eActive, UpdateItemTypeEnum::eComponent);
+    remoteStatus.mNodeID = "node2";
+
+    mStatusHandler.SetOtherNodeInstanceStatus(remoteStatus);
+
+    remoteStatus
+        = CreateInstanceStatus(CreateInstanceInfo("remote", 0, "1.0.0", "runtime0"), InstanceStateEnum::eActive);
+    remoteStatus.mNodeID = "node2";
+
+    mStatusHandler.SetOtherNodeInstanceStatus(remoteStatus);
+
+    remoteStatus.mVersion = "1.2.0";
+    remoteStatus.mState   = InstanceStateEnum::eActivating;
+
+    mStatusHandler.SetOtherNodeInstanceStatus(remoteStatus);
+
+    auto remoteUserFuture = remoteUserStarted.get_future();
+
+    EXPECT_EQ(remoteUserFuture.wait_for(std::chrono::milliseconds(200)), std::future_status::timeout);
+    EXPECT_TRUE(WaitInstanceState(cRemoteUser, InstanceStateEnum::eDependency));
+
+    remoteStatus.mState = InstanceStateEnum::eActive;
+
+    mStatusHandler.SetOtherNodeInstanceStatus(remoteStatus);
+
+    EXPECT_EQ(remoteUserFuture.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    EXPECT_TRUE(WaitInstanceState(cRemoteUser, InstanceStateEnum::eActive));
+
+    err = mLauncher.Stop();
+    EXPECT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+}
+
+TEST_F(LauncherTest, RuntimeDependenciesStartInParallel)
+{
+    const std::map<std::string, std::vector<oci::RuntimeDependency>> cDeps = {
+        {"user0", {CreateDependency("remote")}},
+        {"user1", {CreateDependency("remote")}},
+    };
+
+    const auto cUser0 = CreateDependentInfo("user0");
+    const auto cUser1 = CreateDependentInfo("user1");
+
+    ExpectItemDependencies(cDeps, {"user0", "user1"});
+
+    std::mutex              startMutex;
+    std::condition_variable startCondVar;
+    size_t                  numStarting = 0;
+
+    // Each dependent instance start waits until the other one is starting too.
+    EXPECT_CALL(mRuntime0, StartInstance)
+        .WillRepeatedly(Invoke([&](const InstanceInfo& instance, InstanceStatus& status) {
+            SetInstanceStatus(instance, InstanceStateEnum::eActive, status);
+
+            std::unique_lock lock {startMutex};
+
+            numStarting++;
+            startCondVar.notify_all();
+
+            if (!startCondVar.wait_for(lock, std::chrono::seconds(2), [&]() { return numStarting == 2; })) {
+                return ErrorEnum::eTimeout;
+            }
+
+            return ErrorEnum::eNone;
+        }));
+    EXPECT_CALL(mRuntime0, StopInstance).WillRepeatedly(Return(ErrorEnum::eNone));
+
+    StartLauncher();
+    ASSERT_FALSE(HasFatalFailure());
+
+    auto err = RunUpdate({}, {cUser0, cUser1});
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    EXPECT_TRUE(WaitInstanceState(cUser0, InstanceStateEnum::eDependency));
+    EXPECT_TRUE(WaitInstanceState(cUser1, InstanceStateEnum::eDependency));
+
+    auto remoteStatus
+        = CreateInstanceStatus(CreateInstanceInfo("remote", 0, "1.0.0", "runtime0"), InstanceStateEnum::eActive);
+    remoteStatus.mNodeID = "node2";
+
+    mStatusHandler.SetOtherNodeInstanceStatus(remoteStatus);
+
+    EXPECT_TRUE(WaitInstanceState(cUser0, InstanceStateEnum::eActive));
+    EXPECT_TRUE(WaitInstanceState(cUser1, InstanceStateEnum::eActive));
+
+    err = mLauncher.Stop();
+    EXPECT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+}
+
+TEST_F(LauncherTest, RunningDependentKeepsStateOnNextRequest)
+{
+    const std::map<std::string, std::vector<oci::RuntimeDependency>> cDeps = {
+        {"user", {CreateDependency("remote")}},
+    };
+
+    const auto cUser  = CreateDependentInfo("user");
+    const auto cOther = CreateDependentInfo("other");
+
+    ExpectItemDependencies(cDeps, {"user", "other"});
+    ExpectStartStopInstances();
+
+    StartLauncher();
+    ASSERT_FALSE(HasFatalFailure());
+
+    auto remoteStatus
+        = CreateInstanceStatus(CreateInstanceInfo("remote", 0, "1.0.0", "runtime0"), InstanceStateEnum::eActive);
+    remoteStatus.mNodeID = "node2";
+
+    mStatusHandler.SetOtherNodeInstanceStatus(remoteStatus);
+
+    auto err = RunUpdate({}, {cUser});
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    EXPECT_TRUE(WaitInstanceState(cUser, InstanceStateEnum::eActive));
+
+    // The started condition is satisfied once: the running dependent keeps running when the dependency fails.
+    remoteStatus.mState = InstanceStateEnum::eFailed;
+
+    mStatusHandler.SetOtherNodeInstanceStatus(remoteStatus);
+
+    err = RunUpdate({}, {cOther});
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    const auto* status = FindStatus(cUser);
+    ASSERT_NE(status, nullptr);
+    EXPECT_EQ(status->mState, InstanceStateEnum::eActive);
+
+    err = mLauncher.Stop();
+    EXPECT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+}
+
+TEST_F(LauncherTest, RunInstancesIsAnsweredDuringDependencyStart)
+{
+    const std::map<std::string, std::vector<oci::RuntimeDependency>> cDeps = {
+        {"user", {CreateDependency("remote")}},
+    };
+
+    const auto cUser  = CreateDependentInfo("user");
+    const auto cOther = CreateDependentInfo("other");
+
+    ExpectItemDependencies(cDeps, {"user", "other"});
+
+    std::promise<void> userStarting;
+    std::promise<void> userStartReleased;
+    std::atomic_bool   userStarted {};
+    auto               userStartReleasedFuture = userStartReleased.get_future().share();
+
+    // The dependent instance start blocks until it is released.
+    EXPECT_CALL(mRuntime0, StartInstance)
+        .WillRepeatedly(Invoke([&](const InstanceInfo& instance, InstanceStatus& status) {
+            SetInstanceStatus(instance, InstanceStateEnum::eActive, status);
+
+            if (instance.mItemID == "user" && !userStarted.exchange(true)) {
+                userStarting.set_value();
+                userStartReleasedFuture.wait();
+            }
+
+            return ErrorEnum::eNone;
+        }));
+    EXPECT_CALL(mRuntime0, StopInstance).WillRepeatedly(Return(ErrorEnum::eNone));
+
+    StartLauncher();
+    ASSERT_FALSE(HasFatalFailure());
+
+    auto err = RunUpdate({}, {cUser});
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    EXPECT_TRUE(WaitInstanceState(cUser, InstanceStateEnum::eDependency));
+
+    auto remoteStatus
+        = CreateInstanceStatus(CreateInstanceInfo("remote", 0, "1.0.0", "runtime0"), InstanceStateEnum::eActive);
+    remoteStatus.mNodeID = "node2";
+
+    mStatusHandler.SetOtherNodeInstanceStatus(remoteStatus);
+
+    ASSERT_EQ(userStarting.get_future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
+
+    // The request is answered while the dependent instance is being started.
+    auto result = std::async(std::launch::async, [&]() {
+        const std::vector cInstances = {cUser, cOther};
+
+        return UpdateInstances({}, Array<InstanceInfo>(cInstances.data(), cInstances.size()));
+    });
+
+    EXPECT_EQ(result.wait_for(std::chrono::seconds(1)), std::future_status::ready);
+
+    userStartReleased.set_value();
+
+    err = result.get();
+    ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);
+
+    EXPECT_TRUE(WaitInstanceState(cUser, InstanceStateEnum::eActive));
+    EXPECT_TRUE(WaitInstanceState(cOther, InstanceStateEnum::eActive));
 
     err = mLauncher.Stop();
     EXPECT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);

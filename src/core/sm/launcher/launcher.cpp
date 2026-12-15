@@ -5,10 +5,31 @@
  */
 
 #include <core/common/tools/logger.hpp>
+#include <core/common/tools/semver.hpp>
 
 #include "launcher.hpp"
 
 namespace aos::sm::launcher {
+
+namespace {
+
+/***********************************************************************************************************************
+ * Statics
+ **********************************************************************************************************************/
+
+bool IsDependencySatisfied(const oci::RuntimeDependency& dependency, const InstanceStatus& status)
+{
+    if (status.mType != dependency.mType || status.mItemID != dependency.mItemID
+        || status.mState != InstanceStateEnum::eActive) {
+        return false;
+    }
+
+    auto [match, err] = semver::MatchSemverRange(status.mVersion, dependency.mVersions, dependency.mAllowPrerelease);
+
+    return err.IsNone() && match;
+}
+
+} // namespace
 
 /***********************************************************************************************************************
  * Public
@@ -16,10 +37,10 @@ namespace aos::sm::launcher {
 
 Error Launcher::Init(AllocatorItf& allocator, const Array<RuntimeItf*>& runtimes,
     imagemanager::ImageManagerItf& imageManager, common::imagemanager::ItemStatusProviderItf& itemStatusProvider,
-    aos::statushandler::HandlerItf& statusHandler, StorageItf& storage, oci::OCISpecItf& ociSpec,
-    common::imagemanager::ItemInfoProviderItf& itemInfoProvider, cloudconnection::CloudConnectionItf& cloudConnection,
-    networkmanager::NetworkManagerItf& networkManager, InstanceIDProviderItf& instanceIDProvider,
-    resourcemanager::ResourceInfoProviderItf& resourceInfoProvider)
+    aos::statushandler::HandlerItf& statusHandler, aos::statushandler::ProviderItf& statusProvider, StorageItf& storage,
+    oci::OCISpecItf& ociSpec, common::imagemanager::ItemInfoProviderItf& itemInfoProvider,
+    cloudconnection::CloudConnectionItf& cloudConnection, networkmanager::NetworkManagerItf& networkManager,
+    InstanceIDProviderItf& instanceIDProvider, resourcemanager::ResourceInfoProviderItf& resourceInfoProvider)
 {
     LOG_DBG() << "Init launcher";
 
@@ -35,6 +56,7 @@ Error Launcher::Init(AllocatorItf& allocator, const Array<RuntimeItf*>& runtimes
     mItemStatusProvider   = &itemStatusProvider;
     mStorage              = &storage;
     mStatusHandler        = &statusHandler;
+    mStatusProvider       = &statusProvider;
     mOCISpec              = &ociSpec;
     mItemInfoProvider     = &itemInfoProvider;
     mCloudConnection      = &cloudConnection;
@@ -72,10 +94,26 @@ Error Launcher::Start()
                   << Log::Field("type", runtimeInfo.mRuntimeType);
     }
 
-    mIsRunning        = true;
-    mInstallsCanceled = false;
+    mIsRunning           = true;
+    mInstallsCanceled    = false;
+    mStopDependencyStart = false;
 
     if (auto err = mRebootThread.Run([this](void*) { RunRebootThread(); }); !err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    {
+        LockGuard dependencyLock {mDependencyMutex};
+
+        mDependencyThreadRunning = true;
+        mDependenciesChanged     = false;
+    }
+
+    if (auto err = mDependencyThread.Run([this](void*) { RunDependencyThread(); }); !err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    if (auto err = mStatusProvider->SubscribeListener(*this); !err.IsNone()) {
         return AOS_ERROR_WRAP(err);
     }
 
@@ -131,8 +169,37 @@ Error Launcher::Stop()
         stopErr = AOS_ERROR_WRAP(err);
     }
 
+    if (auto err = mStatusProvider->UnsubscribeListener(*this); !err.IsNone() && stopErr.IsNone()) {
+        stopErr = AOS_ERROR_WRAP(err);
+    }
+
     // Don't wait for the items being installed by the launch in progress.
     CancelInstalls();
+
+    // The dependent instances aren't started while the instances are stopped.
+    {
+        LockGuard lock {mMutex};
+
+        mStopDependencyStart = true;
+
+        if (auto err = mCondVar.NotifyAll(); !err.IsNone() && stopErr.IsNone()) {
+            stopErr = AOS_ERROR_WRAP(err);
+        }
+    }
+
+    {
+        LockGuard dependencyLock {mDependencyMutex};
+
+        mDependencyThreadRunning = false;
+
+        if (auto err = mDependencyCondVar.NotifyAll(); !err.IsNone() && stopErr.IsNone()) {
+            stopErr = AOS_ERROR_WRAP(err);
+        }
+    }
+
+    if (auto err = mDependencyThread.Join(); !err.IsNone() && stopErr.IsNone()) {
+        stopErr = AOS_ERROR_WRAP(err);
+    }
 
     {
         UniqueLock lock {mMutex};
@@ -234,6 +301,7 @@ Error Launcher::RunInstances(const Array<InstanceInfo>& instances, Array<Instanc
     }
 
     err = mThread.Run([this, stop, start](void*) {
+        WaitDependencyStart();
         RunInstancesImpl(*stop, *start);
         FinishLaunch();
     });
@@ -492,8 +560,11 @@ void Launcher::RunRebootThread()
         {
             UniqueLock lock {mMutex};
 
-            if (auto err = mCondVar.Wait(
-                    lock, [this]() { return !mIsRunning || (!mLaunchInProgress && !mRebootQueue.IsEmpty()); });
+            if (auto err = mCondVar.Wait(lock,
+                    [this]() {
+                        return !mIsRunning
+                            || (!mLaunchInProgress && !mDependencyStartInProgress && !mRebootQueue.IsEmpty());
+                    });
                 !err.IsNone()) {
                 LOG_ERR() << "Can't wait for reboot request" << Log::Field(AOS_ERROR_WRAP(err));
             }
@@ -526,13 +597,226 @@ void Launcher::RunRebootThread()
     }
 }
 
+void Launcher::OnInstanceStatusChanged(const InstanceStatus& status)
+{
+    // The status handler is called under the launcher lock, so the dependent instances are started by the dependency
+    // thread.
+    (void)status;
+
+    LockGuard dependencyLock {mDependencyMutex};
+
+    mDependenciesChanged = true;
+
+    if (auto err = mDependencyCondVar.NotifyAll(); !err.IsNone()) {
+        LOG_ERR() << "Can't notify dependency thread" << Log::Field(AOS_ERROR_WRAP(err));
+    }
+}
+
+void Launcher::RunDependencyThread()
+{
+    while (true) {
+        {
+            UniqueLock dependencyLock {mDependencyMutex};
+
+            if (auto err = mDependencyCondVar.Wait(
+                    dependencyLock, [this]() { return !mDependencyThreadRunning || mDependenciesChanged; });
+                !err.IsNone()) {
+                LOG_ERR() << "Can't wait for dependencies change" << Log::Field(AOS_ERROR_WRAP(err));
+            }
+
+            if (!mDependencyThreadRunning) {
+                return;
+            }
+
+            mDependenciesChanged = false;
+        }
+
+        // The dependent instances are started when no launch is in progress: the launch started meanwhile waits for
+        // them.
+        {
+            UniqueLock lock {mMutex};
+
+            if (auto err = mCondVar.Wait(
+                    lock, [this]() { return mStopDependencyStart || (!mLaunchInProgress && !mModuleStartRecovery); });
+                !err.IsNone()) {
+                LOG_ERR() << "Can't wait for launch finish" << Log::Field(AOS_ERROR_WRAP(err));
+
+                continue;
+            }
+
+            if (mStopDependencyStart) {
+                return;
+            }
+
+            mDependencyStartInProgress = true;
+        }
+
+        StartDependentInstances();
+
+        LockGuard lock {mMutex};
+
+        mDependencyStartInProgress = false;
+
+        // The started instances may have the offline TTL.
+        StartTTLTimer();
+
+        if (auto err = mCondVar.NotifyAll(); !err.IsNone()) {
+            LOG_ERR() << "Can't notify launcher" << Log::Field(AOS_ERROR_WRAP(err));
+        }
+    }
+}
+
+void Launcher::StartDependentInstances()
+{
+    auto dependentInstances = MakeUnique<StaticArray<InstanceData*, cMaxNumInstances>>(mAllocator);
+    if (!dependentInstances) {
+        LOG_ERR() << "Failed to allocate dependent instances" << Log::Field(ErrorEnum::eNoMemory);
+
+        return;
+    }
+
+    {
+        LockGuard lock {mMutex};
+
+        for (auto& instance : mInstances) {
+            if (instance.mStatus.mState == InstanceStateEnum::eDependency) {
+                (void)dependentInstances->PushBack(&instance);
+            }
+        }
+    }
+
+    if (dependentInstances->IsEmpty()) {
+        return;
+    }
+
+    LOG_DBG() << "Check dependent instances" << Log::Field("count", dependentInstances->Size());
+
+    // The launch waits for the dependent instances start, so they are started in parallel by the launch pool.
+    if (auto err = mLaunchPool.Run(); !err.IsNone()) {
+        LOG_ERR() << "Can't start thread pool" << Log::Field(AOS_ERROR_WRAP(err));
+
+        return;
+    }
+
+    bool changed = false;
+
+    // The instance data isn't changed meanwhile as no launch is in progress.
+    for (auto* instanceData : *dependentInstances) {
+        auto [satisfied, err] = CheckDependencies(instanceData->mInfo);
+        if (!err.IsNone()) {
+            LOG_ERR() << "Failed to start instance" << Log::Field("instance", instanceData->mInfo)
+                      << Log::Field(AOS_ERROR_WRAP(err));
+
+            SetInstanceState(*instanceData, InstanceStateEnum::eFailed, AOS_ERROR_WRAP(err));
+            changed = true;
+
+            continue;
+        }
+
+        if (!satisfied) {
+            continue;
+        }
+
+        LOG_INF() << "Instance dependencies satisfied" << Log::Field("instance", instanceData->mInfo);
+
+        changed = true;
+
+        auto runtime = FindInstanceRuntime(instanceData->mInfo.mRuntimeID);
+        if (runtime == nullptr) {
+            SetInstanceState(*instanceData, InstanceStateEnum::eFailed,
+                AOS_ERROR_WRAP(Error(ErrorEnum::eNotFound, "runtime not found")));
+
+            continue;
+        }
+
+        if (err = mLaunchPool.AddTask([this, runtime, instanceData](void*) {
+                if (auto launchErr = LaunchInstance(runtime, *instanceData); !launchErr.IsNone()) {
+                    SetInstanceState(*instanceData, InstanceStateEnum::eFailed, launchErr);
+                }
+            });
+            !err.IsNone()) {
+            LOG_ERR() << "Failed to start instance" << Log::Field("instance", instanceData->mInfo)
+                      << Log::Field(AOS_ERROR_WRAP(err));
+
+            SetInstanceState(*instanceData, InstanceStateEnum::eFailed, AOS_ERROR_WRAP(err));
+        }
+    }
+
+    if (auto err = mLaunchPool.Wait(); !err.IsNone()) {
+        LOG_ERR() << "Thread pool wait failed" << Log::Field(AOS_ERROR_WRAP(err));
+    }
+
+    if (auto err = mLaunchPool.Shutdown(); !err.IsNone()) {
+        LOG_ERR() << "Thread pool shutdown failed" << Log::Field(AOS_ERROR_WRAP(err));
+    }
+
+    if (changed) {
+        LockGuard lock {mMutex};
+
+        SetNodeInstancesStatuses();
+    }
+}
+
+RetWithError<bool> Launcher::CheckDependencies(const InstanceInfo& instance)
+{
+    // The instances are started in parallel: the checks are serialized to keep one statuses buffer at once.
+    LockGuard checkLock {mDependencyCheckMutex};
+
+    auto itemConfig  = MakeUnique<oci::ItemConfig>(mAllocator);
+    auto imageConfig = MakeUnique<oci::ImageConfig>(mAllocator);
+
+    if (!itemConfig || !imageConfig) {
+        return {false, AOS_ERROR_WRAP(ErrorEnum::eNoMemory)};
+    }
+
+    if (auto err = LoadInstanceConfigs(instance, *itemConfig, *imageConfig); !err.IsNone()) {
+        return {false, AOS_ERROR_WRAP(err)};
+    }
+
+    if (itemConfig->mRuntimesDeps.IsEmpty()) {
+        return {true, ErrorEnum::eNone};
+    }
+
+    auto statuses = MakeUnique<InstanceStatusArray>(mAllocator);
+    if (!statuses) {
+        return {false, AOS_ERROR_WRAP(ErrorEnum::eNoMemory)};
+    }
+
+    if (auto err = mStatusProvider->GetAllInstancesStatuses(*statuses); !err.IsNone()) {
+        return {false, AOS_ERROR_WRAP(err)};
+    }
+
+    for (const auto& dependency : itemConfig->mRuntimesDeps) {
+        // Health checks and one-shot completion aren't reported by instances yet.
+        if (dependency.mCondition == oci::DependencyConditionEnum::eCompleted) {
+            return {false, AOS_ERROR_WRAP(Error(ErrorEnum::eNotSupported, "completed dependency condition"))};
+        }
+
+        auto satisfied = statuses->FindIf([&dependency](const InstanceStatus& status) {
+            return IsDependencySatisfied(dependency, status);
+        }) != statuses->end();
+
+        if (!satisfied) {
+            LOG_DBG() << "Dependency not satisfied" << Log::Field("instance", instance)
+                      << Log::Field("dependencyType", dependency.mType) << Log::Field("dependency", dependency.mItemID)
+                      << Log::Field("versions", dependency.mVersions) << Log::Field("condition", dependency.mCondition);
+
+            return {false, ErrorEnum::eNone};
+        }
+    }
+
+    return {true, ErrorEnum::eNone};
+}
+
 void Launcher::HandleOfflineTTLs()
 {
     UniqueLock lock {mMutex};
 
     LOG_DBG() << "Start offline TTL handler";
 
-    if (auto err = mCondVar.Wait(lock, [this]() { return !mIsRunning || !mLaunchInProgress; }); !err.IsNone()) {
+    if (auto err
+        = mCondVar.Wait(lock, [this]() { return !mIsRunning || (!mLaunchInProgress && !mDependencyStartInProgress); });
+        !err.IsNone()) {
         LOG_ERR() << "Can't wait for launch finish" << Log::Field(AOS_ERROR_WRAP(err));
     }
 
@@ -734,8 +1018,9 @@ Error Launcher::LoadInstanceData(InstanceData& instanceData)
         return AOS_ERROR_WRAP(err);
     }
 
-    instanceData.mOfflineTTL    = itemConfig->mOfflineTTL;
-    instanceData.mConfigsLoaded = true;
+    instanceData.mOfflineTTL      = itemConfig->mOfflineTTL;
+    instanceData.mHasDependencies = !itemConfig->mRuntimesDeps.IsEmpty();
+    instanceData.mConfigsLoaded   = true;
 
     return ErrorEnum::eNone;
 }
@@ -1086,8 +1371,9 @@ Error Launcher::PrepareInstance(InstanceData& instanceData)
         return err;
     }
 
-    instanceData.mOfflineTTL    = itemConfig->mOfflineTTL;
-    instanceData.mConfigsLoaded = true;
+    instanceData.mOfflineTTL      = itemConfig->mOfflineTTL;
+    instanceData.mHasDependencies = !itemConfig->mRuntimesDeps.IsEmpty();
+    instanceData.mConfigsLoaded   = true;
 
     if (auto err = CreateNetwork(instanceData, *itemConfig, *imageConfig); !err.IsNone()) {
         return err;
@@ -1117,6 +1403,13 @@ void Launcher::PrepareInstances(const Array<InstanceInfo>& startInstances, const
                 continue;
             }
         } else {
+            // The instance running before the request keeps running, so its dependencies aren't checked again.
+            {
+                LockGuard lock {mMutex};
+
+                instanceData->mWasActive = instanceData->mStatus.mState == InstanceStateEnum::eActive;
+            }
+
             SetInstanceState(*instanceData, InstanceStateEnum::eInactive);
         }
 
@@ -1361,7 +1654,8 @@ void Launcher::StartInstances(const Array<InstanceInfo>& startInstances, Array<I
             continue;
         }
 
-        if (instanceData->mStatus.mState != InstanceStateEnum::eInactive) {
+        if (instanceData->mStatus.mState != InstanceStateEnum::eInactive
+            && instanceData->mStatus.mState != InstanceStateEnum::eDependency) {
             LOG_ERR() << "Failed to start instance" << Log::Field("instance", instance)
                       << Log::Field(AOS_ERROR_WRAP(Error(ErrorEnum::eWrongState, "instance not inactive")));
 
@@ -1535,35 +1829,60 @@ Error Launcher::AddStartInstanceTask(InstanceData& instanceData)
     }
 
     if (auto err = mLaunchPool.AddTask([this, runtime, &instanceData](void*) {
-            SetInstanceState(instanceData, InstanceStateEnum::eActivating);
-
-            // The configs of the instance restored on module start are loaded by its start. The broken content is
-            // recovered and the instance is started again.
-            if (instanceData.mInfo.mType == UpdateItemTypeEnum::eService && !instanceData.mConfigsLoaded) {
-                if (auto err = LoadInstanceData(instanceData); !err.IsNone()) {
-                    LOG_ERR() << "Failed to start instance" << Log::Field("instance", instanceData.mInfo)
-                              << Log::Field(AOS_ERROR_WRAP(err));
-
-                    ScheduleRecoveryOrFail(instanceData, AOS_ERROR_WRAP(err));
-
-                    return;
-                }
+            // The broken content is recovered and the instance is started again.
+            if (auto err = LaunchInstance(runtime, instanceData); !err.IsNone()) {
+                ScheduleRecoveryOrFail(instanceData, err);
             }
-
-            if (auto err = StartInstance(runtime, instanceData); !err.IsNone()) {
-                LOG_ERR() << "Failed to start instance" << Log::Field("instance", instanceData.mInfo)
-                          << Log::Field(AOS_ERROR_WRAP(err));
-
-                ScheduleRecoveryOrFail(instanceData, AOS_ERROR_WRAP(err));
-
-                return;
-            }
-
-            SetInstanceState(instanceData, InstanceStateEnum::eActive);
         });
         !err.IsNone()) {
         return AOS_ERROR_WRAP(err);
     }
+
+    return ErrorEnum::eNone;
+}
+
+Error Launcher::LaunchInstance(RuntimeItf* runtime, InstanceData& instanceData)
+{
+    SetInstanceState(instanceData, InstanceStateEnum::eActivating);
+
+    // The configs of the instance restored on module start are loaded by its start.
+    if (instanceData.mInfo.mType == UpdateItemTypeEnum::eService && !instanceData.mConfigsLoaded) {
+        if (auto err = LoadInstanceData(instanceData); !err.IsNone()) {
+            LOG_ERR() << "Failed to start instance" << Log::Field("instance", instanceData.mInfo)
+                      << Log::Field(AOS_ERROR_WRAP(err));
+
+            return AOS_ERROR_WRAP(err);
+        }
+    }
+
+    // The instance waiting for a dependency is started by the dependency thread when the dependency status changes. The
+    // instance which was running before the request keeps running whatever the state of its dependencies is.
+    if (instanceData.mHasDependencies && !instanceData.mWasActive) {
+        auto [satisfied, err] = CheckDependencies(instanceData.mInfo);
+        if (!err.IsNone()) {
+            LOG_ERR() << "Failed to start instance" << Log::Field("instance", instanceData.mInfo)
+                      << Log::Field(AOS_ERROR_WRAP(err));
+
+            return AOS_ERROR_WRAP(err);
+        }
+
+        if (!satisfied) {
+            LOG_INF() << "Instance waits for dependencies" << Log::Field("instance", instanceData.mInfo);
+
+            SetInstanceState(instanceData, InstanceStateEnum::eDependency);
+
+            return ErrorEnum::eNone;
+        }
+    }
+
+    if (auto err = StartInstance(runtime, instanceData); !err.IsNone()) {
+        LOG_ERR() << "Failed to start instance" << Log::Field("instance", instanceData.mInfo)
+                  << Log::Field(AOS_ERROR_WRAP(err));
+
+        return AOS_ERROR_WRAP(err);
+    }
+
+    SetInstanceState(instanceData, InstanceStateEnum::eActive);
 
     return ErrorEnum::eNone;
 }
@@ -1659,11 +1978,22 @@ void Launcher::CancelInstalls()
     }
 }
 
+void Launcher::WaitDependencyStart()
+{
+    UniqueLock lock {mMutex};
+
+    // The dependent instances being started use the launch thread pool and the instances data.
+    if (auto err = mCondVar.Wait(lock, [this]() { return !mDependencyStartInProgress; }); !err.IsNone()) {
+        LOG_ERR() << "Can't wait for dependent instances start" << Log::Field(AOS_ERROR_WRAP(err));
+    }
+}
+
 Error Launcher::StartLaunch()
 {
     UniqueLock lock {mMutex};
 
-    // The request received while the module start recovery waits for the CM is processed after the recovery.
+    // The request received while the module start recovery waits for the CM is processed after the recovery. The
+    // request received while dependent instances are started is answered at once and launched after they are started.
     if (auto err = mCondVar.Wait(lock, [this]() { return !mModuleStartRecovery; }); !err.IsNone()) {
         return AOS_ERROR_WRAP(err);
     }
