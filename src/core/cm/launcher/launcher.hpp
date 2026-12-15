@@ -13,6 +13,7 @@
 #include <core/common/iamclient/itf/identprovider.hpp>
 #include <core/common/imagemanager/itf/iteminfoprovider.hpp>
 #include <core/common/ocispec/itf/ocispec.hpp>
+#include <core/common/statushandler/itf/handler.hpp>
 
 #include "itf/envvarhandler.hpp"
 #include "itf/instancestatusreceiver.hpp"
@@ -61,6 +62,7 @@ public:
      * @param uidValidator UID validator.
      * @param storage storage interface.
      * @param sender sender interface.
+     * @param statusHandler instance status handler.
      * @return Error.
      */
     Error Init(AllocatorItf& allocator, const Config& config, nodeinfoprovider::NodeInfoProviderItf& nodeInfoProvider,
@@ -69,7 +71,7 @@ public:
         storagestate::StorageStateItf& storageState, MonitoringProviderItf& monitorProvider,
         alerts::AlertsProviderItf& alertsProvider, iamclient::IdentProviderItf& identProvider,
         IdentifierPoolValidator gidValidator, IdentifierPoolValidator uidValidator, StorageItf& storage,
-        SenderItf& sender);
+        SenderItf& sender, aos::statushandler::HandlerItf& statusHandler);
 
     /**
      * Starts launcher instance.
@@ -143,6 +145,7 @@ private:
 
     void UpdateInstanceStatuses();
     void NotifyInstancesStatusesChanged();
+    void SyncStatusHandler(const Array<InstanceStatus>& statuses, const Array<StaticString<cIDLen>>& nodeIDs);
     void FailActivatingInstances();
 
     Error BalanceInstances(UniqueLock<Mutex>& lock, bool rebalance);
@@ -184,6 +187,7 @@ private:
     MonitoringProviderItf*                                                            mMonitorProvider {};
     alerts::AlertsProviderItf*                                                        mAlertsProvider {};
     SenderItf*                                                                        mSender {};
+    aos::statushandler::HandlerItf*                                                   mStatusHandler {};
     StaticArray<instancestatusprovider::ListenerItf*, cMaxNumInstanceStatusListeners> mInstanceStatusListeners;
 
     // Managers
@@ -211,6 +215,7 @@ private:
     // Misc
     StaticArray<InstanceStatus, cMaxNumInstances> mInstanceStatuses;
     StaticArray<InstanceStatus, cMaxNumInstances> mChangedInstanceStatuses;
+    bool                                          mSyncStatusHandler {};
     Mutex                                         mListenersMutex;
     Mutex                                         mBalancingMutex;
     ConditionalVariable                           mAllNodesConnectedCondVar;
