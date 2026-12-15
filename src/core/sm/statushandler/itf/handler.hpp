@@ -7,7 +7,7 @@
 #ifndef AOS_CORE_SM_STATUSHANDLER_ITF_HANDLER_HPP_
 #define AOS_CORE_SM_STATUSHANDLER_ITF_HANDLER_HPP_
 
-#include <core/common/types/instance.hpp>
+#include <core/common/statushandler/itf/handler.hpp>
 
 namespace aos::sm::statushandler {
 
@@ -18,13 +18,8 @@ namespace aos::sm::statushandler {
 /**
  * Handler interface.
  */
-class HandlerItf {
+class HandlerItf : public virtual aos::statushandler::HandlerItf {
 public:
-    /**
-     * Destructor.
-     */
-    virtual ~HandlerItf() = default;
-
     /**
      * Sets instances statuses of other nodes.
      *
