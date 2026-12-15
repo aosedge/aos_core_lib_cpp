@@ -15,6 +15,7 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -2735,6 +2736,124 @@ TEST_F(CMLauncherTest, RunInstanceWithUnknownIndexDigest)
 
     ASSERT_EQ(*runStatuses, *expectedRunStatus);
     EXPECT_TRUE((*runStatuses)[0].mError.Is(ErrorEnum::eNotFound));
+}
+
+TEST_F(CMLauncherTest, RuntimeDependencies)
+{
+    struct TestItem {
+        std::string                         mItemID;
+        std::string                         mVersion;
+        std::vector<oci::RuntimeDependency> mDeps;
+        aos::InstanceState                  mExpectedState;
+        ErrorEnum                           mExpectedError;
+    };
+
+    auto createDep = [](const std::string& itemID, const std::string& versions = "",
+                         UpdateItemTypeEnum type = UpdateItemTypeEnum::eService) {
+        oci::RuntimeDependency dep;
+
+        dep.mType      = type;
+        dep.mItemID    = itemID.c_str();
+        dep.mVersions  = versions.c_str();
+        dep.mCondition = oci::DependencyConditionEnum::eStarted;
+
+        return dep;
+    };
+
+    const std::vector<TestItem> testItems = {
+        // Dependency is satisfied.
+        {"base", "1.2.0", {}, aos::InstanceStateEnum::eActive, ErrorEnum::eNone},
+        {"app", "1.0.0", {createDep("base", ">=1.0.0,<2.0.0")}, aos::InstanceStateEnum::eActive, ErrorEnum::eNone},
+        // Dependency version doesn't match.
+        {"app-v2", "1.0.0", {createDep("base", ">=2.0.0")}, aos::InstanceStateEnum::eFailed, ErrorEnum::eNotFound},
+        // Dependency item type doesn't match.
+        {"app-component", "1.0.0", {createDep("base", "", UpdateItemTypeEnum::eComponent)},
+            aos::InstanceStateEnum::eFailed, ErrorEnum::eNotFound},
+        // Dependency item is missing.
+        {"orphan", "1.0.0", {createDep("missing")}, aos::InstanceStateEnum::eFailed, ErrorEnum::eNotFound},
+        // Dependency fails.
+        {"orphan-user", "1.0.0", {createDep("orphan")}, aos::InstanceStateEnum::eFailed, ErrorEnum::eFailed},
+        // Cyclic dependency.
+        {"cycle1", "1.0.0", {createDep("cycle2")}, aos::InstanceStateEnum::eFailed, ErrorEnum::eFailed},
+        {"cycle2", "1.0.0", {createDep("cycle1")}, aos::InstanceStateEnum::eFailed, ErrorEnum::eFailed},
+        // Self dependency.
+        {"self", "1.0.0", {createDep("self")}, aos::InstanceStateEnum::eFailed, ErrorEnum::eFailed},
+    };
+
+    mStorageState.Init();
+    mStorageState.SetTotalStateSize(1024);
+    mStorageState.SetTotalStorageSize(1024);
+
+    mNodeInfoProvider.Init();
+    mImageStore.Init();
+    mMonitoringProvider.Init();
+    mResourceManager.Init();
+    mStorage.Init();
+
+    auto nodeInfoLocalSM = CreateNodeInfo(cNodeIDLocalSM, 1000, 1024, {CreateRuntime(cRunnerRunc)}, {});
+    mNodeInfoProvider.AddNodeInfo(cNodeIDLocalSM, nodeInfoLocalSM);
+
+    auto nodeConfig = std::make_unique<NodeConfig>();
+    CreateNodeConfig(*nodeConfig, cNodeIDLocalSM);
+    mResourceManager.SetNodeConfig(cNodeIDLocalSM, cNodeTypeVM, *nodeConfig);
+
+    auto nodeMonitoring = std::make_unique<monitoring::NodeMonitoringData>();
+    CreateNodeMonitoring(*nodeMonitoring, cNodeIDLocalSM, 0.0);
+    mMonitoringProvider.SetAverageMonitoring(cNodeIDLocalSM, *nodeMonitoring);
+
+    auto runRequest = std::make_unique<StaticArray<RunInstanceRequest, cMaxNumInstances>>();
+
+    for (const auto& testItem : testItems) {
+        auto itemConfig = std::make_unique<oci::ItemConfig>();
+        CreateItemConfig(*itemConfig, {cRunnerRunc});
+
+        for (const auto& dep : testItem.mDeps) {
+            ASSERT_TRUE(itemConfig->mRuntimesDeps.PushBack(dep).IsNone());
+        }
+
+        AddItem(testItem.mItemID, cImageID1, *itemConfig, CreateImageConfig(), testItem.mVersion);
+        ASSERT_TRUE(runRequest
+                        ->PushBack(CreateRunRequest(testItem.mItemID, cSubject1, 50, 1, "", {},
+                            UpdateItemTypeEnum::eService, testItem.mVersion))
+                        .IsNone());
+    }
+
+    mInstanceRunner.Init(mLauncher, true, aos::InstanceStateEnum::eActive);
+
+    ASSERT_TRUE(mLauncher
+                    .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
+                        mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
+                    .IsNone());
+
+    ASSERT_TRUE(mLauncher.Start().IsNone());
+
+    mInstanceRunner.SendInitialStatuses(cNodeIDLocalSM);
+
+    auto runStatuses = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
+    ASSERT_TRUE(mLauncher.RunInstances(*runRequest, *runStatuses).IsNone());
+    ASSERT_TRUE(mLauncher.Stop().IsNone());
+
+    // Only instances with satisfied dependencies are sent to the node.
+    std::set<std::string> sentItems;
+
+    for (const auto& [nodeID, request] : mInstanceRunner.GetRunRequests()) {
+        for (const auto& instance : request.mInstances) {
+            sentItems.insert(instance.mItemID.CStr());
+        }
+    }
+
+    EXPECT_EQ(sentItems, (std::set<std::string> {"base", "app"}));
+
+    for (const auto& testItem : testItems) {
+        auto status = runStatuses->FindIf(
+            [&testItem](const InstanceStatus& status) { return status.mItemID == testItem.mItemID.c_str(); });
+
+        ASSERT_NE(status, runStatuses->end()) << testItem.mItemID;
+
+        EXPECT_EQ(status->mState, testItem.mExpectedState) << testItem.mItemID;
+        EXPECT_TRUE(status->mError.Is(testItem.mExpectedError)) << testItem.mItemID << ": " << status->mError.Message();
+    }
 }
 
 TEST_F(CMLauncherTest, SchedulingErrorIsKeptAfterNodeStopStatus)
@@ -5584,8 +5703,15 @@ TEST_F(CMLauncherBalancerTest, AllocationErrors)
     EXPECT_TRUE(mBalancer->LoadSMDataForActiveInstances().Is(ErrorEnum::eNoMemory));
     EXPECT_TRUE(mBalancer->LoadSMDataForActiveInstances().IsNone());
 
+    // Allocation errors of dependency checking: items, instance items, image index, item config and DFS stack.
+    for (size_t skip = 1; skip < 6; skip++) {
+        mBalancerAllocator.Fail(TestAllocator::cAnySize, skip);
+
+        EXPECT_TRUE(RunInstances(false).Is(ErrorEnum::eNoMemory)) << "skip: " << skip;
+    }
+
     // Allocation errors of node balancing: image index, node list and node runtimes.
-    for (size_t skip = 1; skip < 4; skip++) {
+    for (size_t skip = 6; skip < 9; skip++) {
         mBalancerAllocator.Fail(TestAllocator::cAnySize, skip);
 
         EXPECT_TRUE(RunInstances(false).Is(ErrorEnum::eFailed));

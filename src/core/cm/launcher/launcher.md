@@ -446,6 +446,7 @@ The system depends on several external interfaces that provide essential functio
 - Performs intelligent scheduling of instances to nodes
 - Evaluates node resources, capabilities, and constraints
 - Handles both initial placement and rebalancing scenarios
+- Fails instances with invalid runtime dependencies using `DependencyChecker` before scheduling
 
 **NetworkManager:**
 
@@ -504,10 +505,11 @@ several distinct phases.
 The scheduling mechanism operates through the following main phases:
 
 1. **Instance Prioritization** - Sort instances by priority and deterministic ordering
-2. **Policy-Based Balancing** - Handle rebalancing policies for existing instances
-3. **Node Balancing** - Multi-stage filtering to find optimal node-runtime combinations
-4. **Network Configuration** - Setup networking for scheduled service instances
-5. **Instance Submission** - Submit scheduled instances to Service Manager
+2. **Dependency Check** - Fail instances with missing or cyclic runtime dependencies
+3. **Policy-Based Balancing** - Handle rebalancing policies for existing instances
+4. **Node Balancing** - Multi-stage filtering to find optimal node-runtime combinations
+5. **Network Configuration** - Setup networking for scheduled service instances
+6. **Instance Submission** - Submit scheduled instances to Service Manager
 
 ### Phase 1: Instance Prioritization
 
@@ -522,12 +524,27 @@ component instances (system entities).
 - **Immutable processing**: Original request array is preserved
 - **Instance type agnostic**: Scheduling prioritization works for both services and components
 
-### Phase 2: Policy-Based Rebalancing
+### Phase 2: Dependency Check
+
+`DependencyChecker` validates the runtime dependencies declared in the item configs of the instances to run. The
+check is done per item: all instances of an item share its item config. An item fails if:
+
+- no item in the instances to run matches a dependency `identifier` (item type and ID) and its `versions` range
+  (`allowPrerelease` is taken into account). The instance error is `eNotFound`;
+- the dependency `versions` range is invalid. The instance error is `eInvalidArgument`;
+- the item is a part of a dependency cycle, including a dependency on itself. The instance error is `eFailed`;
+- one of its dependencies fails. The instance error is `eFailed`.
+
+Instances of failed items are scheduled with the error, so they get the `eFailed` state and are not sent to nodes.
+Errors of loading the item image index or item config are not reported by the check: they fail the instance on node
+balancing.
+
+### Phase 3: Policy-Based Rebalancing
 
 When rebalancing is requested, the system performs policy-based balancing to handle instances that have specified
 balancing policies. Currently only BalancingDisabled policy supported, which disables rebalancing for the instance.
 
-### Phase 3: Node Balancing
+### Phase 4: Node Balancing
 
 The core scheduling logic implements a multi-stage filtering pipeline. Each instance can have multiple images for
 different runtimes, and the system selects one that can be successfully scheduled.
@@ -567,12 +584,12 @@ Nodes are filtered to select only those with the highest available priority. And
 system selects the node with the most available resources (CPU first, then RAM) to optimize resource utilization across
 the cluster.
 
-### Phase 4: Network Configuration
+### Phase 5: Network Configuration
 
 After scheduling instances, the system updates network configurations for service instances to ensure proper
 connectivity and service discovery.
 
-### Phase 5: Instance Submission
+### Phase 6: Instance Submission
 
 The scheduling process concludes with submitting the scheduled instances to the Service Manager.
 

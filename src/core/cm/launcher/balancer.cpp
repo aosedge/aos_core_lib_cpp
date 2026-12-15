@@ -23,11 +23,18 @@ void Balancer::Init(AllocatorItf& allocator, InstanceManager& instanceManager, I
     mNodeManager       = &nodeManager;
     mMonitorProvider   = &monitorProvider;
     mRunner            = &runner;
+
+    mDependencyChecker.Init(allocator, instanceManager, imageInfoProvider);
 }
 
 Error Balancer::RunInstances(UniqueLock<Mutex>& lock, Array<SharedPtr<Instance>>& instances, bool rebalancing)
 {
     if (auto err = PrepareForBalancing(rebalancing); !err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    // Instances with failed dependencies are scheduled with error and skipped by the balancing below.
+    if (auto err = mDependencyChecker.CheckDependencies(instances); !err.IsNone()) {
         return AOS_ERROR_WRAP(err);
     }
 
@@ -411,6 +418,10 @@ Error Balancer::PerformPolicyBalancing(Array<SharedPtr<Instance>>& instances)
     for (auto& instance : instances) {
         const auto& info = instance->GetInfo();
         const auto& id   = info.mInstanceIdent;
+
+        if (mInstanceManager->IsScheduled(id)) {
+            continue;
+        }
 
         // Check for running instance
         if (bool isInstanceRunning

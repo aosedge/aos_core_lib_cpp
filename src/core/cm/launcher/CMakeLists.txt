@@ -16,6 +16,7 @@ set(TARGET_NAME launcher)
 
 set(SOURCES
     balancer.cpp
+    dependencychecker.cpp
     imageinfoprovider.cpp
     instance.cpp
     instancemanager.cpp

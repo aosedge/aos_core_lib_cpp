@@ -13,6 +13,7 @@
 #include "itf/launcher.hpp"
 #include "itf/monitoringprovider.hpp"
 
+#include "dependencychecker.hpp"
 #include "imageinfoprovider.hpp"
 #include "instancemanager.hpp"
 #include "nodemanager.hpp"
@@ -94,6 +95,7 @@ private:
     MonitoringProviderItf* mMonitorProvider {};
     InstanceRunnerItf*     mRunner {};
     SubjectArray           mSubjects;
+    DependencyChecker      mDependencyChecker;
 
     AllocatorItf* mAllocator {};
 };
