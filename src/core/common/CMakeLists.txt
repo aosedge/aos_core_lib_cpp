@@ -27,13 +27,12 @@ set(INSTALL_HEADERS
     aos_core_common_nodeconfig
     aos_core_common_ocispec
     aos_core_common_spaceallocator
-    aos_core_common_statushandler
     aos_core_common_types
     aos_core_common_version
 )
 
 set(INSTALL_LIBRARIES aos_core_common_crypto aos_core_common_imagemanager aos_core_common_monitoring
-                      aos_core_common_pkcs11 aos_core_common_tools
+                      aos_core_common_pkcs11 aos_core_common_statushandler aos_core_common_tools
 )
 
 if(WITH_TEST)

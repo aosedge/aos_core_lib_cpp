@@ -14,10 +14,31 @@ set(TARGET_NAME statushandler)
 # Headers
 # ######################################################################################################################
 
-set(HEADERS itf/handler.hpp itf/listener.hpp itf/provider.hpp)
+set(SOURCES statushandler.cpp)
+set(HEADERS itf/handler.hpp itf/listener.hpp itf/provider.hpp statushandler.hpp)
 
 # ######################################################################################################################
 # Target
 # ######################################################################################################################
 
-add_module(TARGET_NAME ${TARGET_NAME} HEADERS ${HEADERS})
+add_module(
+    TARGET_NAME
+    ${TARGET_NAME}
+    LOG_MODULE
+    STACK_USAGE
+    ${AOS_STACK_USAGE}
+    SOURCES
+    ${SOURCES}
+    HEADERS
+    ${HEADERS}
+    LIBRARIES
+    aos::core::common::tools
+)
+
+# ######################################################################################################################
+# Tests
+# ######################################################################################################################
+
+if(WITH_TEST)
+    add_subdirectory(tests)
+endif()

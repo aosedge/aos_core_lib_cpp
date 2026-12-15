@@ -1152,4 +1152,11 @@
 #define AOS_CONFIG_NODECONFIG_JSON_LEN 4096
 #endif
 
+/**
+ * Max number of instance status listeners.
+ */
+#ifndef AOS_CONFIG_STATUSHANDLER_MAX_NUM_LISTENERS
+#define AOS_CONFIG_STATUSHANDLER_MAX_NUM_LISTENERS 8
+#endif
+
 #endif
