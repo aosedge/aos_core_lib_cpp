@@ -23,14 +23,13 @@ set(INSTALL_HEADERS
     aos_core_cm_iamclient
     aos_core_cm_imagemanager
     aos_core_cm_nodeinfoprovider
-    aos_core_cm_statushandler
     aos_core_cm_smcontroller
     aos_core_cm_storagestate
     aos_core_cm_unitconfig
 )
 
-set(INSTALL_LIBRARIES aos_core_cm_alerts aos_core_cm_monitoring aos_core_cm_rootcerts aos_core_cm_storagestate
-                      aos_core_cm_updatemanager
+set(INSTALL_LIBRARIES aos_core_cm_alerts aos_core_cm_monitoring aos_core_cm_rootcerts aos_core_cm_statushandler
+                      aos_core_cm_storagestate aos_core_cm_updatemanager
 )
 
 if(WITH_TEST)

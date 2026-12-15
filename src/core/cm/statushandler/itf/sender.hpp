@@ -35,18 +35,6 @@ public:
     virtual Error SendInstanceStatus(const String& nodeID, const InstanceStatus& status) = 0;
 
     /**
-     * Sends node instances statuses to node.
-     *
-     * @param nodeID destination node identifier.
-     * @param srcNodeID source node identifier.
-     * @param statuses instances statuses.
-     * @return Error.
-     */
-    virtual Error SendNodeInstancesStatuses(
-        const String& nodeID, const String& srcNodeID, const Array<InstanceStatus>& statuses)
-        = 0;
-
-    /**
      * Sends other nodes instances statuses to node.
      *
      * @param nodeID destination node identifier.
