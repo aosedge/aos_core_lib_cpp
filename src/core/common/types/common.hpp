@@ -460,11 +460,25 @@ using ItemState     = EnumStringer<ItemStateType>;
  */
 class InstanceStateType {
 public:
-    enum class Enum { eActivating, eActive, eInactive, eFailed };
+    enum class Enum {
+        eInactive,
+        eActivating,
+        eActive,
+        eFailed,
+        eWaiting,
+        eCompleted,
+    };
 
     static Array<const char* const> GetStrings()
     {
-        static const char* const sStrings[] = {"activating", "active", "inactive", "failed"};
+        static const char* const sStrings[] = {
+            "inactive",
+            "activating",
+            "active",
+            "failed",
+            "waiting",
+            "completed",
+        };
 
         return Array<const char* const>(sStrings, ArraySize(sStrings));
     };
