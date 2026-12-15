@@ -272,7 +272,7 @@ private:
 
     UniquePtr<InstanceInfo> CreateInfo(
         const InstanceIdent& id, const String& nodeID, const String& runtimeID, const RunInstanceRequest& request);
-    Error UpdateIndexDigest(Instance& instance, const String& indexDigest);
+    Error UpdateFromRequest(Instance& instance, const RunInstanceRequest& request);
 
     SharedPtr<Instance> FindInstance(const Array<SharedPtr<Instance>>& instances, const InstanceIdent& id);
     SharedPtr<Instance> FindInstance(const Array<SharedPtr<Instance>>& instances, const String& itemID,

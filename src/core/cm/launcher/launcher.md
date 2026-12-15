@@ -513,16 +513,24 @@ The scheduling mechanism operates through the following main phases:
 
 ### Phase 1: Instance Prioritization
 
-Instances are sorted by priority with higher priority instances scheduled first. When priorities are equal, instances
-are ordered by item ID for deterministic behavior. This applies to both service instances (runtime processes) and
+Instances are sorted by priority with higher priority instances scheduled first. When priorities are equal, the
+dependencies are ordered before their dependents, and the other instances are ordered by item ID for deterministic
+behavior. This applies to both service instances (runtime processes) and
 component instances (system entities).
 
 **Key Features:**
 
 - **Priority-based ordering**: Critical instances (services or components) are scheduled first
-- **Deterministic tie-breaking**: Equal priority instances are ordered by item ID
+- **Deterministic tie-breaking**: Equal priority instances are ordered by dependency depth, then by item ID
 - **Immutable processing**: Original request array is preserved
 - **Instance type agnostic**: Scheduling prioritization works for both services and components
+
+Before sorting, priorities are normalized by runtime dependencies: if an item has a lower priority than an item which
+depends on it, its priority is raised to the highest priority of its dependents, directly or through a dependency chain.
+Within the same priority, an item which others depend on, directly or through a chain, is ordered before them. So
+dependencies are scheduled before their dependents and are not evicted in favor of them. The raised priority is
+logged as a warning and sent to SM nodes with the instances. Running instances take the priority of the new run
+request, so a raised priority goes back when the dependent is removed.
 
 ### Phase 2: Dependency Check
 

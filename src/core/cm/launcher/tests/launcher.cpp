@@ -2856,6 +2856,117 @@ TEST_F(CMLauncherTest, RuntimeDependencies)
     }
 }
 
+TEST_F(CMLauncherTest, DependencyPriorityNormalization)
+{
+    struct TestItem {
+        std::string              mItemID;
+        uint64_t                 mPriority;
+        std::vector<std::string> mDeps;
+    };
+
+    // app depends on lib which depends on base. other doesn't take part in dependencies.
+    const std::vector<TestItem> testItems = {
+        {"app", 100, {"lib"}},
+        {"lib", 10, {"base"}},
+        {"base", 0, {}},
+        {"other", 50, {}},
+    };
+
+    mStorageState.Init();
+    mStorageState.SetTotalStateSize(1024);
+    mStorageState.SetTotalStorageSize(1024);
+
+    mNodeInfoProvider.Init();
+    mImageStore.Init();
+    mMonitoringProvider.Init();
+    mResourceManager.Init();
+    mStorage.Init();
+
+    auto nodeInfoLocalSM = CreateNodeInfo(cNodeIDLocalSM, 1000, 1024, {CreateRuntime(cRunnerRunc)}, {});
+    mNodeInfoProvider.AddNodeInfo(cNodeIDLocalSM, nodeInfoLocalSM);
+
+    auto nodeConfig = std::make_unique<NodeConfig>();
+    CreateNodeConfig(*nodeConfig, cNodeIDLocalSM);
+    mResourceManager.SetNodeConfig(cNodeIDLocalSM, cNodeTypeVM, *nodeConfig);
+
+    auto nodeMonitoring = std::make_unique<monitoring::NodeMonitoringData>();
+    CreateNodeMonitoring(*nodeMonitoring, cNodeIDLocalSM, 0.0);
+    mMonitoringProvider.SetAverageMonitoring(cNodeIDLocalSM, *nodeMonitoring);
+
+    auto runRequest = std::make_unique<StaticArray<RunInstanceRequest, cMaxNumInstances>>();
+
+    for (const auto& testItem : testItems) {
+        auto itemConfig = std::make_unique<oci::ItemConfig>();
+        CreateItemConfig(*itemConfig, {cRunnerRunc});
+
+        for (const auto& depID : testItem.mDeps) {
+            oci::RuntimeDependency dep;
+
+            dep.mItemID    = depID.c_str();
+            dep.mCondition = oci::DependencyConditionEnum::eStarted;
+
+            ASSERT_TRUE(itemConfig->mRuntimesDeps.PushBack(dep).IsNone());
+        }
+
+        AddItem(testItem.mItemID, cImageID1, *itemConfig, CreateImageConfig(), "1.0.0");
+        ASSERT_TRUE(runRequest
+                        ->PushBack(CreateRunRequest(testItem.mItemID, cSubject1, testItem.mPriority, 1, "", {},
+                            UpdateItemTypeEnum::eService, "1.0.0"))
+                        .IsNone());
+    }
+
+    mInstanceRunner.Init(mLauncher, true, aos::InstanceStateEnum::eActive);
+
+    ASSERT_TRUE(mLauncher
+                    .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
+                        mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
+                    .IsNone());
+
+    ASSERT_TRUE(mLauncher.Start().IsNone());
+
+    mInstanceRunner.SendInitialStatuses(cNodeIDLocalSM);
+
+    auto getSentPriorities = [this]() {
+        std::map<std::string, uint64_t> priorities;
+
+        for (const auto& [nodeID, request] : mInstanceRunner.GetRunRequests()) {
+            for (const auto& instance : request.mInstances) {
+                priorities[instance.mItemID.CStr()] = instance.mPriority;
+            }
+        }
+
+        return priorities;
+    };
+
+    // Dependencies get the priority of their dependents.
+    auto runStatuses = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
+    ASSERT_TRUE(mLauncher.RunInstances(*runRequest, *runStatuses).IsNone());
+
+    EXPECT_EQ(getSentPriorities(),
+        (std::map<std::string, uint64_t> {{"app", 100}, {"lib", 100}, {"base", 100}, {"other", 50}}));
+
+    // Within the same priority, the dependencies are scheduled before their dependents.
+    std::vector<std::string> sentOrder;
+
+    for (const auto& [nodeID, request] : mInstanceRunner.GetRunRequests()) {
+        for (const auto& instance : request.mInstances) {
+            sentOrder.push_back(instance.mItemID.CStr());
+        }
+    }
+
+    EXPECT_EQ(sentOrder, (std::vector<std::string> {"base", "lib", "app", "other"}));
+
+    // Running instances get back their own priorities when the dependent is removed.
+    runRequest->Erase(runRequest->begin());
+
+    ASSERT_TRUE(mLauncher.RunInstances(*runRequest, *runStatuses).IsNone());
+
+    EXPECT_EQ(getSentPriorities(), (std::map<std::string, uint64_t> {{"lib", 10}, {"base", 10}, {"other", 50}}));
+
+    ASSERT_TRUE(mLauncher.Stop().IsNone());
+}
+
 TEST_F(CMLauncherTest, SchedulingErrorIsKeptAfterNodeStopStatus)
 {
     mStorageState.Init();
@@ -5383,6 +5494,16 @@ TEST_F(CMLauncherInstanceManagerTest, RunRequestsLoaderErrors)
     auto instances = std::make_unique<StaticArray<SharedPtr<Instance>, cMaxNumInstances>>();
 
     requests->PushBack(CreateRunRequest(cComponent1, cSubject1, 0, 0, "", {}, UpdateItemTypeEnum::eComponent));
+
+    // Allocation errors of saving: depths, priority normalization (dependencies, priorities, image index and item
+    // config) and sorting.
+    for (size_t skip = 0; skip < 6; skip++) {
+        loaderAllocator.Fail(TestAllocator::cAnySize, skip);
+
+        EXPECT_TRUE(loader->Save(*requests).Is(ErrorEnum::eNoMemory)) << "skip: " << skip;
+    }
+
+    loaderAllocator.Reset();
 
     ASSERT_TRUE(loader->Save(*requests).IsNone());
 
