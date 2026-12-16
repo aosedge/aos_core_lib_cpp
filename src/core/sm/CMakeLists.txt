@@ -19,7 +19,7 @@ set(HEADERS config.hpp)
 
 set(INSTALL_HEADERS aos_core_sm_database aos_core_sm_logging aos_core_sm_nodeconfig aos_core_sm_resourcemanager)
 
-set(INSTALL_LIBRARIES aos_core_sm_imagemanager aos_core_sm_launcher)
+set(INSTALL_LIBRARIES aos_core_sm_imagemanager aos_core_sm_launcher aos_core_sm_statushandler)
 
 if(WITH_TEST)
     list(APPEND INSTALL_HEADERS aos_core_sm_tests_mocks aos_core_sm_tests_stubs)
@@ -49,6 +49,7 @@ add_subdirectory(logging)
 add_subdirectory(networkmanager)
 add_subdirectory(nodeconfig)
 add_subdirectory(resourcemanager)
+add_subdirectory(statushandler)
 add_subdirectory(smclient)
 
 if(WITH_TEST_TOOLS)

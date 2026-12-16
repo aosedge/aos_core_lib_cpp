@@ -16,7 +16,7 @@ set(SOURCES launcher.cpp)
 # Libraries
 # ######################################################################################################################
 
-set(LIBRARIES aos::core::cm::launcher GTest::gmock_main)
+set(LIBRARIES aos::core::cm::launcher aos::core::common::statushandler GTest::gmock_main)
 
 # ######################################################################################################################
 # Target

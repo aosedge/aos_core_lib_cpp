@@ -27,7 +27,10 @@ It requires the following interfaces:
 * [aos::sm::launcher::RuntimeItf](itf/runtime.hpp) - launch different kind of items on different runtimes, and
   provides instance monitoring data (implements `aos::monitoring::InstanceMonitoringProviderItf` interface);
 * [aos::sm::launcher::StorageItf](itf/storage.hpp) - persistently store current instances;
-* [aos::sm::launcher::SenderItf](itf/sender.hpp) - sends node and updated instances statuses;
+* [aos::statushandler::HandlerItf](../../common/statushandler/itf/handler.hpp) - sets node and updated instances
+  statuses;
+* [aos::statushandler::ProviderItf](../../common/statushandler/itf/provider.hpp) - provides the statuses of the
+  instances of all nodes and notifies their changes to start the instances waiting for dependencies;
 * [aos::sm::imagemanager::ImageManagerItf](../imagemanager/itf/imagemanager.hpp) - installs and removes update items,
   cancels the items being installed when the launcher is stopped;
 * [aos::common::imagemanager::ItemStatusProviderItf](../../common/imagemanager/itf/itemstatusprovider.hpp) - provides
@@ -74,7 +77,7 @@ classDiagram
         <<interface>>
     }
 
-    class SenderItf ["aos::sm::launcher::SenderItf"] {
+    class StatusHandlerItf ["aos::statushandler::HandlerItf"] {
         <<interface>>
     }
 
@@ -92,19 +95,19 @@ classDiagram
     RuntimeItf ..|> InstanceMonitoringProviderItf
 
     Launcher "1" --> "*" RuntimeItf
-    Launcher ..> SenderItf
+    Launcher ..> StatusHandlerItf
     Launcher ..> StorageItf
 ```
 
 ## Initialization
 
 On SM start, launcher gets items that should be started on this node from the storage, checks current item status and
-starts or stops corresponding item depends on its status. After all items updated, it sends node instances status using
-`InstanceStatusSenderItf`.
+starts or stops corresponding item depends on its status. After all items updated, it sets node instances statuses to
+the status handler.
 
 ```mermaid
 sequenceDiagram
-    participant smclient
+    participant statushandler
     participant launcher
     participant runtimes@{ "type" : "collections" }
     participant storage
@@ -119,7 +122,7 @@ sequenceDiagram
         runtimes -->> launcher: eActive
     end
 
-    launcher ->> smclient: SendNodeInstancesStatuses
+    launcher ->> statushandler: SetNodeInstancesStatuses
 ```
 
 Launcher processes instances in parallel using a thread pool.
@@ -136,7 +139,8 @@ instances statuses synchronously:
 * an instance that is stopped isn't included.
 
 Then launcher processes the request asynchronously. It stops the node instances that aren't in the desired set, except
-the persistent ones, and the instances with modified parameters, and removes them from storage and local cache.
+the persistent ones, and the instances with modified parameters, and removes them from storage and local cache. The
+priority isn't used by SM, so an instance whose priority only is changed isn't restarted.
 It then removes unused update items and installs required items, once per item ID and version.
 If reading the item statuses fails, launcher logs the error and attempts to install all required items.
 
@@ -150,6 +154,7 @@ After preparing eligible instances, launcher starts their networks and runtimes 
 ```mermaid
 sequenceDiagram
     participant smclient
+    participant statushandler
     participant launcher
     participant imagemanager
     participant runtimes@{ "type" : "collections" }
@@ -194,12 +199,39 @@ sequenceDiagram
                 end
             end
         end
-        launcher ->> smclient: SendNodeInstancesStatuses
+        launcher ->> statushandler: SetNodeInstancesStatuses
     end
 ```
 
 Launcher processes instances in parallel using a thread pool. Installation, preparation, network startup, and
 runtime startup are separate stages; each stage completes before the next one starts.
+
+## Runtime dependencies
+
+An item may declare runtime dependencies on other items in its item config. When the configs of a service instance
+are loaded on prepare or on start, launcher records whether the instance has dependencies. Before the instance with
+dependencies is started, launcher checks them against the statuses of the instances of all nodes got from
+`aos::statushandler::ProviderItf::GetAllInstancesStatuses`. A dependency is satisfied if an instance of the dependency
+item, of the type and ID given by the dependency `identifier`, with a version matching the `versions` range is active:
+
+* the `started` and `healthy` conditions are satisfied by the active instance, as instances don't report health
+  checks yet;
+* the `completed` condition isn't supported yet: the instance gets the `eFailed` state with the `eNotSupported` error.
+
+The instance with unsatisfied dependencies gets the `eDependency` state and isn't started. The checks are serialized,
+so only one statuses buffer is allocated at once.
+
+Launcher subscribes to the status handler. On each instance status change, the dependency thread waits until no
+launch is in progress, checks the dependencies of the instances in the `eDependency` state and starts the instances
+which dependencies are satisfied in parallel by the launch thread pool. Then it sets the node instances statuses and
+restarts the offline TTL timer for the started instances. The run instances request received meanwhile is answered
+with the initial statuses at once, so the CM doesn't time out, and its launch waits until the dependent instances are
+started. The offline TTL handler triggered meanwhile waits for them as well. The status handler notifies the changes
+under the launcher lock, so the listener only wakes up the dependency thread.
+
+An instance whose dependency stops later keeps running: the dependencies of the instance which is active before a run
+instances request aren't checked again by it. The instance in the `eDependency` state is checked again when it is in the
+next run instances request.
 
 ## Integrity recovery
 
@@ -221,8 +253,8 @@ item was already recovered at the prepare stage, fails with `eIntegrity`.
 On module start, the stored instances are recovered the same way after they are started. The recovery downloads the
 blobs from the CM, which connects only after the SM gets the instances statuses, so while the module start recovery is
 in progress the instances statuses are provided without waiting for the launch, and the first request waits for the
-recovery to finish instead of failing with `eWrongState`. The node instances statuses are sent after the module start
-recovery as they are changed by it.
+recovery to finish instead of failing with `eWrongState`. The node instances statuses are set to the status handler
+when the module start recovery begins, and again after it as they are changed by it.
 
 Any other error doesn't trigger the recovery. The new or failed instances of an item whose installation failed aren't
 started, so they aren't recovered either: they stay failed with the installation error until the next request. A
@@ -232,21 +264,28 @@ running instance of such an item keeps running.
 
 ### OnInstancesStatusesReceived
 
-Receive instances statuses.
+Receive instances statuses. The reported state is kept in the instance data, so the node instances statuses set later
+don't overwrite it. Except on module start, the statuses are set to the status handler as well.
 
 ### RebootRequired
 
 Marks runtime for reboot. Reboot will be performed after current launch is completed.
 
-## aos::sm::launcher::InstanceStatusSenderItf
+## aos::statushandler::HandlerItf
 
-### SendNodeInstancesStatuses
+### SetNodeInstancesStatuses
 
-Sends node instances statuses once update is completed.
+Sets node instances statuses once update is completed.
 
-### SendUpdateInstancesStatuses
+### SetInstanceStatus
 
-Propagates updated instances statuses received from runtimes.
+Sets updated instance status received from runtimes.
+
+## aos::statushandler::ListenerItf
+
+### OnInstanceStatusChanged
+
+Wakes up the dependency thread to start the instances waiting for dependencies.
 
 ## aos::sm::launcher::LauncherItf
 

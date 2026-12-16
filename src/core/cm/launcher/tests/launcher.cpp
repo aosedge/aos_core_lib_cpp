@@ -15,12 +15,14 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include <core/cm/launcher/launcher.hpp>
 #include <core/cm/tests/mocks/nodeinfoprovidermock.hpp>
+#include <core/common/statushandler/statushandler.hpp>
 #include <core/common/tests/mocks/identprovidermock.hpp>
 #include <core/common/tests/stubs/testallocator.hpp>
 #include <core/common/tests/utils/log.hpp>
@@ -170,6 +172,7 @@ protected:
     StorageStub                            mStorage;
     storagestate::StorageStateStub         mStorageState;
     SenderStub                             mSender;
+    aos::statushandler::StatusHandler      mStatusHandler;
 
     Launcher mLauncher;
 };
@@ -615,7 +618,7 @@ TEST_F(CMLauncherTest, InstancesWithInvalidImageAreRemovedOnStart)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     ASSERT_TRUE(mLauncher.Start().IsNone());
@@ -661,7 +664,7 @@ TEST_F(CMLauncherTest, InstancesWithOutdatedTTLRemovedOnStart)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     ASSERT_TRUE(mLauncher.Start().IsNone());
@@ -726,7 +729,7 @@ TEST_F(CMLauncherTest, CacheInstances)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     ASSERT_TRUE(mLauncher.Start().IsNone());
@@ -824,7 +827,7 @@ TEST_F(CMLauncherTest, Components)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     ASSERT_TRUE(mLauncher.Start().IsNone());
@@ -1506,7 +1509,7 @@ TEST_F(CMLauncherTest, Balancing)
         ASSERT_TRUE(mLauncher
                         .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                             mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                            ValidateGID, ValidateUID, mStorage, mSender)
+                            ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                         .IsNone());
 
         InstanceStatusListenerStub instanceStatusListener;
@@ -1607,7 +1610,7 @@ TEST_F(CMLauncherTest, PlatformFiltering)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     ASSERT_TRUE(mLauncher.Start().IsNone());
@@ -1700,7 +1703,7 @@ TEST_F(CMLauncherTest, ResendInstancesOnMismatchedNodeStatus)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     ASSERT_TRUE(mLauncher.Start().IsNone());
@@ -1775,7 +1778,7 @@ TEST_F(CMLauncherTest, SubjectChanged)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     InstanceStatusListenerStub instanceStatusListener;
@@ -1795,16 +1798,27 @@ TEST_F(CMLauncherTest, SubjectChanged)
     // Wait until we receive notification after run instances.
     ASSERT_TRUE(instanceStatusListener.WaitForNotifyCount(2, 2000ms));
 
+    // Status handler receives the launcher statuses.
+    StaticArray<InstanceStatus, 1> statuses;
+    StaticArray<InstanceStatus, 1> handlerStatuses;
+
+    ASSERT_TRUE(mLauncher.GetInstancesStatuses(statuses).IsNone());
+    ASSERT_TRUE(mStatusHandler.GetAllInstancesStatuses(handlerStatuses).IsNone());
+    ASSERT_EQ(statuses.Size(), 1);
+    EXPECT_EQ(handlerStatuses, statuses);
+
     // 2) Change subjects (remove all of them).
     ASSERT_TRUE(mIdentProvider.SetSubjects({}).IsNone());
 
     // Expect to receive 0 statuses after subjects update.
     std::this_thread::sleep_for(300ms);
 
-    StaticArray<InstanceStatus, 1> statuses;
-
     ASSERT_TRUE(mLauncher.GetInstancesStatuses(statuses).IsNone());
     ASSERT_TRUE(statuses.IsEmpty());
+
+    // Status handler drops the status of the removed instance.
+    ASSERT_TRUE(mStatusHandler.GetAllInstancesStatuses(handlerStatuses).IsNone());
+    EXPECT_TRUE(handlerStatuses.IsEmpty());
 
     ASSERT_TRUE(mLauncher.Stop().IsNone());
 }
@@ -1848,7 +1862,7 @@ TEST_F(CMLauncherTest, TestSentInstanceInfo)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     ASSERT_TRUE(mLauncher.Start().IsNone());
@@ -1934,7 +1948,7 @@ TEST_F(CMLauncherTest, PersistentComponents)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     ASSERT_TRUE(mLauncher.Start().IsNone());
@@ -2022,7 +2036,7 @@ TEST_F(CMLauncherTest, SetStatusOnStart)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     InstanceStatusListenerStub instanceStatusListener;
@@ -2089,7 +2103,7 @@ TEST_F(CMLauncherTest, OverrideEnvVars)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     InstanceStatusListenerStub instanceStatusListener;
@@ -2210,7 +2224,7 @@ TEST_F(CMLauncherTest, MultiNodeInstance)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     ASSERT_TRUE(mLauncher.Start().IsNone());
@@ -2340,7 +2354,7 @@ TEST_F(CMLauncherTest, RebalancingWithStoredNotScheduledInstances)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     InstanceStatusListenerStub instanceStatusListener;
@@ -2437,7 +2451,7 @@ TEST_F(CMLauncherTest, CpuAlertRebalancingMovesLowerPriorityService)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     InstanceStatusListenerStub instanceStatusListener;
@@ -2540,7 +2554,7 @@ TEST_F(CMLauncherTest, ServiceUpdate)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     InstanceStatusListenerStub instanceStatusListener;
@@ -2633,7 +2647,7 @@ TEST_F(CMLauncherTest, UnlimitedSharedResource)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     ASSERT_TRUE(mLauncher.Start().IsNone());
@@ -2697,7 +2711,7 @@ TEST_F(CMLauncherTest, RunInstanceWithUnknownIndexDigest)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     ASSERT_TRUE(mLauncher.Start().IsNone());
@@ -2722,6 +2736,235 @@ TEST_F(CMLauncherTest, RunInstanceWithUnknownIndexDigest)
 
     ASSERT_EQ(*runStatuses, *expectedRunStatus);
     EXPECT_TRUE((*runStatuses)[0].mError.Is(ErrorEnum::eNotFound));
+}
+
+TEST_F(CMLauncherTest, RuntimeDependencies)
+{
+    struct TestItem {
+        std::string                         mItemID;
+        std::string                         mVersion;
+        std::vector<oci::RuntimeDependency> mDeps;
+        aos::InstanceState                  mExpectedState;
+        ErrorEnum                           mExpectedError;
+    };
+
+    auto createDep = [](const std::string& itemID, const std::string& versions = "",
+                         UpdateItemTypeEnum type = UpdateItemTypeEnum::eService) {
+        oci::RuntimeDependency dep;
+
+        dep.mType      = type;
+        dep.mItemID    = itemID.c_str();
+        dep.mVersions  = versions.c_str();
+        dep.mCondition = oci::DependencyConditionEnum::eStarted;
+
+        return dep;
+    };
+
+    const std::vector<TestItem> testItems = {
+        // Dependency is satisfied.
+        {"base", "1.2.0", {}, aos::InstanceStateEnum::eActive, ErrorEnum::eNone},
+        {"app", "1.0.0", {createDep("base", ">=1.0.0,<2.0.0")}, aos::InstanceStateEnum::eActive, ErrorEnum::eNone},
+        // Dependency version doesn't match.
+        {"app-v2", "1.0.0", {createDep("base", ">=2.0.0")}, aos::InstanceStateEnum::eFailed, ErrorEnum::eNotFound},
+        // Dependency item type doesn't match.
+        {"app-component", "1.0.0", {createDep("base", "", UpdateItemTypeEnum::eComponent)},
+            aos::InstanceStateEnum::eFailed, ErrorEnum::eNotFound},
+        // Dependency item is missing.
+        {"orphan", "1.0.0", {createDep("missing")}, aos::InstanceStateEnum::eFailed, ErrorEnum::eNotFound},
+        // Dependency fails.
+        {"orphan-user", "1.0.0", {createDep("orphan")}, aos::InstanceStateEnum::eFailed, ErrorEnum::eFailed},
+        // Cyclic dependency.
+        {"cycle1", "1.0.0", {createDep("cycle2")}, aos::InstanceStateEnum::eFailed, ErrorEnum::eFailed},
+        {"cycle2", "1.0.0", {createDep("cycle1")}, aos::InstanceStateEnum::eFailed, ErrorEnum::eFailed},
+        // Self dependency.
+        {"self", "1.0.0", {createDep("self")}, aos::InstanceStateEnum::eFailed, ErrorEnum::eFailed},
+    };
+
+    mStorageState.Init();
+    mStorageState.SetTotalStateSize(1024);
+    mStorageState.SetTotalStorageSize(1024);
+
+    mNodeInfoProvider.Init();
+    mImageStore.Init();
+    mMonitoringProvider.Init();
+    mResourceManager.Init();
+    mStorage.Init();
+
+    auto nodeInfoLocalSM = CreateNodeInfo(cNodeIDLocalSM, 1000, 1024, {CreateRuntime(cRunnerRunc)}, {});
+    mNodeInfoProvider.AddNodeInfo(cNodeIDLocalSM, nodeInfoLocalSM);
+
+    auto nodeConfig = std::make_unique<NodeConfig>();
+    CreateNodeConfig(*nodeConfig, cNodeIDLocalSM);
+    mResourceManager.SetNodeConfig(cNodeIDLocalSM, cNodeTypeVM, *nodeConfig);
+
+    auto nodeMonitoring = std::make_unique<monitoring::NodeMonitoringData>();
+    CreateNodeMonitoring(*nodeMonitoring, cNodeIDLocalSM, 0.0);
+    mMonitoringProvider.SetAverageMonitoring(cNodeIDLocalSM, *nodeMonitoring);
+
+    auto runRequest = std::make_unique<StaticArray<RunInstanceRequest, cMaxNumInstances>>();
+
+    for (const auto& testItem : testItems) {
+        auto itemConfig = std::make_unique<oci::ItemConfig>();
+        CreateItemConfig(*itemConfig, {cRunnerRunc});
+
+        for (const auto& dep : testItem.mDeps) {
+            ASSERT_TRUE(itemConfig->mRuntimesDeps.PushBack(dep).IsNone());
+        }
+
+        AddItem(testItem.mItemID, cImageID1, *itemConfig, CreateImageConfig(), testItem.mVersion);
+        ASSERT_TRUE(runRequest
+                        ->PushBack(CreateRunRequest(testItem.mItemID, cSubject1, 50, 1, "", {},
+                            UpdateItemTypeEnum::eService, testItem.mVersion))
+                        .IsNone());
+    }
+
+    mInstanceRunner.Init(mLauncher, true, aos::InstanceStateEnum::eActive);
+
+    ASSERT_TRUE(mLauncher
+                    .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
+                        mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
+                    .IsNone());
+
+    ASSERT_TRUE(mLauncher.Start().IsNone());
+
+    mInstanceRunner.SendInitialStatuses(cNodeIDLocalSM);
+
+    auto runStatuses = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
+    ASSERT_TRUE(mLauncher.RunInstances(*runRequest, *runStatuses).IsNone());
+    ASSERT_TRUE(mLauncher.Stop().IsNone());
+
+    // Only instances with satisfied dependencies are sent to the node.
+    std::set<std::string> sentItems;
+
+    for (const auto& [nodeID, request] : mInstanceRunner.GetRunRequests()) {
+        for (const auto& instance : request.mInstances) {
+            sentItems.insert(instance.mItemID.CStr());
+        }
+    }
+
+    EXPECT_EQ(sentItems, (std::set<std::string> {"base", "app"}));
+
+    for (const auto& testItem : testItems) {
+        auto status = runStatuses->FindIf(
+            [&testItem](const InstanceStatus& status) { return status.mItemID == testItem.mItemID.c_str(); });
+
+        ASSERT_NE(status, runStatuses->end()) << testItem.mItemID;
+
+        EXPECT_EQ(status->mState, testItem.mExpectedState) << testItem.mItemID;
+        EXPECT_TRUE(status->mError.Is(testItem.mExpectedError)) << testItem.mItemID << ": " << status->mError.Message();
+    }
+}
+
+TEST_F(CMLauncherTest, DependencyPriorityNormalization)
+{
+    struct TestItem {
+        std::string              mItemID;
+        uint64_t                 mPriority;
+        std::vector<std::string> mDeps;
+    };
+
+    // app depends on lib which depends on base. other doesn't take part in dependencies.
+    const std::vector<TestItem> testItems = {
+        {"app", 100, {"lib"}},
+        {"lib", 10, {"base"}},
+        {"base", 0, {}},
+        {"other", 50, {}},
+    };
+
+    mStorageState.Init();
+    mStorageState.SetTotalStateSize(1024);
+    mStorageState.SetTotalStorageSize(1024);
+
+    mNodeInfoProvider.Init();
+    mImageStore.Init();
+    mMonitoringProvider.Init();
+    mResourceManager.Init();
+    mStorage.Init();
+
+    auto nodeInfoLocalSM = CreateNodeInfo(cNodeIDLocalSM, 1000, 1024, {CreateRuntime(cRunnerRunc)}, {});
+    mNodeInfoProvider.AddNodeInfo(cNodeIDLocalSM, nodeInfoLocalSM);
+
+    auto nodeConfig = std::make_unique<NodeConfig>();
+    CreateNodeConfig(*nodeConfig, cNodeIDLocalSM);
+    mResourceManager.SetNodeConfig(cNodeIDLocalSM, cNodeTypeVM, *nodeConfig);
+
+    auto nodeMonitoring = std::make_unique<monitoring::NodeMonitoringData>();
+    CreateNodeMonitoring(*nodeMonitoring, cNodeIDLocalSM, 0.0);
+    mMonitoringProvider.SetAverageMonitoring(cNodeIDLocalSM, *nodeMonitoring);
+
+    auto runRequest = std::make_unique<StaticArray<RunInstanceRequest, cMaxNumInstances>>();
+
+    for (const auto& testItem : testItems) {
+        auto itemConfig = std::make_unique<oci::ItemConfig>();
+        CreateItemConfig(*itemConfig, {cRunnerRunc});
+
+        for (const auto& depID : testItem.mDeps) {
+            oci::RuntimeDependency dep;
+
+            dep.mItemID    = depID.c_str();
+            dep.mCondition = oci::DependencyConditionEnum::eStarted;
+
+            ASSERT_TRUE(itemConfig->mRuntimesDeps.PushBack(dep).IsNone());
+        }
+
+        AddItem(testItem.mItemID, cImageID1, *itemConfig, CreateImageConfig(), "1.0.0");
+        ASSERT_TRUE(runRequest
+                        ->PushBack(CreateRunRequest(testItem.mItemID, cSubject1, testItem.mPriority, 1, "", {},
+                            UpdateItemTypeEnum::eService, "1.0.0"))
+                        .IsNone());
+    }
+
+    mInstanceRunner.Init(mLauncher, true, aos::InstanceStateEnum::eActive);
+
+    ASSERT_TRUE(mLauncher
+                    .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
+                        mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
+                    .IsNone());
+
+    ASSERT_TRUE(mLauncher.Start().IsNone());
+
+    mInstanceRunner.SendInitialStatuses(cNodeIDLocalSM);
+
+    auto getSentPriorities = [this]() {
+        std::map<std::string, uint64_t> priorities;
+
+        for (const auto& [nodeID, request] : mInstanceRunner.GetRunRequests()) {
+            for (const auto& instance : request.mInstances) {
+                priorities[instance.mItemID.CStr()] = instance.mPriority;
+            }
+        }
+
+        return priorities;
+    };
+
+    // Dependencies get the priority of their dependents.
+    auto runStatuses = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
+    ASSERT_TRUE(mLauncher.RunInstances(*runRequest, *runStatuses).IsNone());
+
+    EXPECT_EQ(getSentPriorities(),
+        (std::map<std::string, uint64_t> {{"app", 100}, {"lib", 100}, {"base", 100}, {"other", 50}}));
+
+    // Within the same priority, the dependencies are scheduled before their dependents.
+    std::vector<std::string> sentOrder;
+
+    for (const auto& [nodeID, request] : mInstanceRunner.GetRunRequests()) {
+        for (const auto& instance : request.mInstances) {
+            sentOrder.push_back(instance.mItemID.CStr());
+        }
+    }
+
+    EXPECT_EQ(sentOrder, (std::vector<std::string> {"base", "lib", "app", "other"}));
+
+    // Running instances get back their own priorities when the dependent is removed.
+    runRequest->Erase(runRequest->begin());
+
+    ASSERT_TRUE(mLauncher.RunInstances(*runRequest, *runStatuses).IsNone());
+
+    EXPECT_EQ(getSentPriorities(), (std::map<std::string, uint64_t> {{"lib", 10}, {"base", 10}, {"other", 50}}));
+
+    ASSERT_TRUE(mLauncher.Stop().IsNone());
 }
 
 TEST_F(CMLauncherTest, SchedulingErrorIsKeptAfterNodeStopStatus)
@@ -2756,7 +2999,7 @@ TEST_F(CMLauncherTest, SchedulingErrorIsKeptAfterNodeStopStatus)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     ASSERT_TRUE(mLauncher.Start().IsNone());
@@ -2858,7 +3101,7 @@ TEST_F(CMLauncherTest, RunInstanceWithEmptyIndexDigest)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     ASSERT_TRUE(mLauncher.Start().IsNone());
@@ -2927,7 +3170,7 @@ TEST_F(CMLauncherTest, ReusedInstanceUpdatesIndexDigest)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     ASSERT_TRUE(mLauncher.Start().IsNone());
@@ -4309,21 +4552,23 @@ protected:
     {
         return mLauncher->Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
             mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider, ValidateGID,
-            ValidateUID, mStorage, mSender);
+            ValidateUID, mStorage, mSender, *mStatusHandler);
     }
 
-    TestAllocator                                    mAllocator;
-    NiceMock<nodeinfoprovider::NodeInfoProviderMock> mNodeInfoProvider;
-    NiceMock<InstanceRunnerMock>                     mInstanceRunner;
-    imagemanager::ImageStoreStub                     mImageStore;
-    resourcemanager::ResourceManagerStub             mResourceManager;
-    FaultyStorageStateStub                           mStorageState;
-    CountingMonitoringProvider                       mMonitoringProvider;
-    NiceMock<AlertsProviderMock>                     mAlertsProvider;
-    NiceMock<iamclient::IdentProviderMock>           mIdentProvider;
-    FaultyStorageStub                                mStorage;
-    SenderStub                                       mSender;
-    std::unique_ptr<Launcher>                        mLauncher = std::make_unique<Launcher>();
+    TestAllocator                                      mAllocator;
+    NiceMock<nodeinfoprovider::NodeInfoProviderMock>   mNodeInfoProvider;
+    NiceMock<InstanceRunnerMock>                       mInstanceRunner;
+    imagemanager::ImageStoreStub                       mImageStore;
+    resourcemanager::ResourceManagerStub               mResourceManager;
+    FaultyStorageStateStub                             mStorageState;
+    CountingMonitoringProvider                         mMonitoringProvider;
+    NiceMock<AlertsProviderMock>                       mAlertsProvider;
+    NiceMock<iamclient::IdentProviderMock>             mIdentProvider;
+    FaultyStorageStub                                  mStorage;
+    SenderStub                                         mSender;
+    std::unique_ptr<aos::statushandler::StatusHandler> mStatusHandler
+        = std::make_unique<aos::statushandler::StatusHandler>();
+    std::unique_ptr<Launcher> mLauncher = std::make_unique<Launcher>();
 };
 
 TEST_F(CMLauncherErrorTest, StartFailsOnInstanceManagerError)
@@ -4507,7 +4752,7 @@ TEST_F(CMLauncherTest, RunInstancesFailsOnMonitoringError)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     ASSERT_TRUE(mLauncher.Start().IsNone());
@@ -4580,7 +4825,7 @@ TEST_F(CMLauncherTest, ScheduleErrors)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     ASSERT_TRUE(mLauncher.Start().IsNone());
@@ -4663,7 +4908,7 @@ TEST_F(CMLauncherTest, PolicyRebalancingOnNodeInfoChange)
     ASSERT_TRUE(mLauncher
                     .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
                         mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
-                        ValidateGID, ValidateUID, mStorage, mSender)
+                        ValidateGID, ValidateUID, mStorage, mSender, mStatusHandler)
                     .IsNone());
 
     ASSERT_TRUE(mLauncher.Start().IsNone());
@@ -5250,6 +5495,16 @@ TEST_F(CMLauncherInstanceManagerTest, RunRequestsLoaderErrors)
 
     requests->PushBack(CreateRunRequest(cComponent1, cSubject1, 0, 0, "", {}, UpdateItemTypeEnum::eComponent));
 
+    // Allocation errors of saving: depths, priority normalization (dependencies, priorities, image index and item
+    // config) and sorting.
+    for (size_t skip = 0; skip < 6; skip++) {
+        loaderAllocator.Fail(TestAllocator::cAnySize, skip);
+
+        EXPECT_TRUE(loader->Save(*requests).Is(ErrorEnum::eNoMemory)) << "skip: " << skip;
+    }
+
+    loaderAllocator.Reset();
+
     ASSERT_TRUE(loader->Save(*requests).IsNone());
 
     for (size_t skip = 0; skip < 3; skip++) {
@@ -5569,8 +5824,15 @@ TEST_F(CMLauncherBalancerTest, AllocationErrors)
     EXPECT_TRUE(mBalancer->LoadSMDataForActiveInstances().Is(ErrorEnum::eNoMemory));
     EXPECT_TRUE(mBalancer->LoadSMDataForActiveInstances().IsNone());
 
+    // Allocation errors of dependency checking: items, instance items, image index, item config and DFS stack.
+    for (size_t skip = 1; skip < 6; skip++) {
+        mBalancerAllocator.Fail(TestAllocator::cAnySize, skip);
+
+        EXPECT_TRUE(RunInstances(false).Is(ErrorEnum::eNoMemory)) << "skip: " << skip;
+    }
+
     // Allocation errors of node balancing: image index, node list and node runtimes.
-    for (size_t skip = 1; skip < 4; skip++) {
+    for (size_t skip = 6; skip < 9; skip++) {
         mBalancerAllocator.Fail(TestAllocator::cAnySize, skip);
 
         EXPECT_TRUE(RunInstances(false).Is(ErrorEnum::eFailed));

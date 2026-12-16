@@ -12,8 +12,8 @@
 #include <core/common/logging/itf/sender.hpp>
 #include <core/common/monitoring/itf/sender.hpp>
 #include <core/common/networkmanager/itf/networkprovider.hpp>
-#include <core/sm/launcher/itf/sender.hpp>
 #include <core/sm/smclient/itf/connection.hpp>
+#include <core/sm/statushandler/itf/sender.hpp>
 
 namespace aos::sm::smclient {
 
@@ -27,7 +27,7 @@ namespace aos::sm::smclient {
 class SMClientItf : public aos::alerts::SenderItf,
                     public aos::monitoring::SenderItf,
                     public aos::logging::SenderItf,
-                    public launcher::SenderItf,
+                    public statushandler::SenderItf,
                     public common::imagemanager::BlobInfoProviderItf,
                     public cloudconnection::CloudConnectionItf,
                     public aos::networkmanager::NetworkProviderItf,

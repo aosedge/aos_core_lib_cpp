@@ -21,6 +21,8 @@ namespace {
  **********************************************************************************************************************/
 
 constexpr auto cMaxNumIdentifiers = 8;
+constexpr auto cMaxNumConstraints = 8;
+constexpr auto cMaxConstraintLen  = cVersionLen + 8;
 const char*    cAllowedChars      = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-";
 const char*    cNumericChars      = "0123456789";
 
@@ -340,6 +342,132 @@ RetWithError<int32_t> ComparePrereleaseParts(String& version1, String& version2)
     return {0, ErrorEnum::eNone};
 }
 
+enum class ConstraintOperator {
+    eEqual,
+    eGreater,
+    eGreaterOrEqual,
+    eLess,
+    eLessOrEqual,
+};
+
+struct Constraint {
+    ConstraintOperator        mOperator {};
+    StaticString<cVersionLen> mVersion;
+};
+
+using ConstraintArray = StaticArray<Constraint, cMaxNumConstraints>;
+
+Error ParseConstraint(const String& str, Constraint& constraint)
+{
+    struct OperatorInfo {
+        const char*        mPrefix;
+        ConstraintOperator mOperator;
+    };
+
+    // Two-char operators go first, so ">=" is not parsed as ">".
+    const OperatorInfo cOperators[] = {
+        {"==", ConstraintOperator::eEqual},
+        {">=", ConstraintOperator::eGreaterOrEqual},
+        {"<=", ConstraintOperator::eLessOrEqual},
+        {">", ConstraintOperator::eGreater},
+        {"<", ConstraintOperator::eLess},
+    };
+
+    StaticString<cMaxConstraintLen> tmpStr;
+
+    if (auto err = tmpStr.Assign(str); !err.IsNone()) {
+        return err;
+    }
+
+    (void)tmpStr.Trim(" ");
+
+    for (const auto& op : cOperators) {
+        auto prefixLen = strlen(op.mPrefix);
+
+        if (strncmp(tmpStr.CStr(), op.mPrefix, prefixLen) != 0) {
+            continue;
+        }
+
+        if (auto err = constraint.mVersion.Assign(String(tmpStr.CStr() + prefixLen)); !err.IsNone()) {
+            return err;
+        }
+
+        (void)constraint.mVersion.Trim(" ");
+        constraint.mOperator = op.mOperator;
+
+        return ValidateSemver(constraint.mVersion);
+    }
+
+    return ErrorEnum::eInvalidArgument;
+}
+
+Error ParseRange(const String& range, ConstraintArray& constraints)
+{
+    constraints.Clear();
+
+    if (range.IsEmpty()) {
+        return ErrorEnum::eNone;
+    }
+
+    StaticArray<StaticString<cMaxConstraintLen>, cMaxNumConstraints> items;
+
+    if (auto err = range.Split(items, ','); !err.IsNone()) {
+        return err;
+    }
+
+    for (const auto& item : items) {
+        if (auto err = constraints.EmplaceBack(); !err.IsNone()) {
+            return err;
+        }
+
+        if (auto err = ParseConstraint(item, constraints.Back()); !err.IsNone()) {
+            return err;
+        }
+    }
+
+    return ErrorEnum::eNone;
+}
+
+bool IsConstraintSatisfied(ConstraintOperator op, int32_t compareResult)
+{
+    switch (op) {
+    case ConstraintOperator::eEqual:
+        return compareResult == 0;
+
+    case ConstraintOperator::eGreater:
+        return compareResult > 0;
+
+    case ConstraintOperator::eGreaterOrEqual:
+        return compareResult >= 0;
+
+    case ConstraintOperator::eLess:
+        return compareResult < 0;
+
+    case ConstraintOperator::eLessOrEqual:
+        return compareResult <= 0;
+    }
+
+    return false;
+}
+
+RetWithError<bool> IsPrerelease(const String& version)
+{
+    StaticString<cVersionLen> tmpVersion;
+    String                    basePart;
+    String                    prereleasePart;
+    String                    metadataPart;
+
+    if (auto err = tmpVersion.Assign(version); !err.IsNone()) {
+        return {false, err};
+    }
+
+    if (auto err = SplitVersion(tmpVersion, basePart, prereleasePart, metadataPart); !err.IsNone()) {
+        return {false, err};
+    }
+
+    return {!prereleasePart.IsEmpty(), ErrorEnum::eNone};
+}
+
 } // namespace
 
 /***********************************************************************************************************************
@@ -420,6 +548,51 @@ RetWithError<int32_t> CompareSemver(const String& version1, const String& versio
     }
 
     return ComparePrereleaseParts(prereleasePart1, prereleasePart2);
+}
+
+Error ValidateSemverRange(const String& range)
+{
+    ConstraintArray constraints;
+
+    return ParseRange(range, constraints);
+}
+
+RetWithError<bool> MatchSemverRange(const String& version, const String& range, bool allowPrerelease)
+{
+    if (auto err = ValidateSemver(version); !err.IsNone()) {
+        return {false, err};
+    }
+
+    ConstraintArray constraints;
+
+    if (auto err = ParseRange(range, constraints); !err.IsNone()) {
+        return {false, err};
+    }
+
+    auto [isPrerelease, err] = IsPrerelease(version);
+    if (!err.IsNone()) {
+        return {false, err};
+    }
+
+    auto hasExactConstraint = constraints.ContainsIf(
+        [](const Constraint& constraint) { return constraint.mOperator == ConstraintOperator::eEqual; });
+
+    if (isPrerelease && !allowPrerelease && !hasExactConstraint) {
+        return {false, ErrorEnum::eNone};
+    }
+
+    for (const auto& constraint : constraints) {
+        auto [result, compareErr] = CompareSemver(version, constraint.mVersion);
+        if (!compareErr.IsNone()) {
+            return {false, compareErr};
+        }
+
+        if (!IsConstraintSatisfied(constraint.mOperator, result)) {
+            return {false, ErrorEnum::eNone};
+        }
+    }
+
+    return {true, ErrorEnum::eNone};
 }
 
 } // namespace aos::semver

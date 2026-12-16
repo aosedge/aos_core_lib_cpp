@@ -83,6 +83,13 @@ public:
     void SetIndexDigest(const String& digest) { mInfo.mIndexDigest = digest; }
 
     /**
+     * Sets priority.
+     *
+     * @param priority priority.
+     */
+    void SetPriority(size_t priority) { mInfo.mPriority = priority; }
+
+    /**
      * Returns SM instance information.
      *
      * @return const aos::InstanceInfo&.

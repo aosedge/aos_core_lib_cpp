@@ -281,6 +281,7 @@ void Monitoring::HandleInstanceStatuses(const Array<InstanceStatus>& statuses)
 
         case InstanceStateEnum::eInactive:
         case InstanceStateEnum::eFailed:
+        case InstanceStateEnum::eDependency:
             StopWatchingInstance(status);
             break;
         }

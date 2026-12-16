@@ -39,7 +39,8 @@ Error Launcher::Init(AllocatorItf& allocator, const Config& config,
     unitconfig::NodeConfigProviderItf& nodeConfigProvider, storagestate::StorageStateItf& storageState,
     MonitoringProviderItf& monitorProvider, alerts::AlertsProviderItf& alertsProvider,
     iamclient::IdentProviderItf& identProvider, IdentifierPoolValidator gidValidator,
-    IdentifierPoolValidator uidValidator, StorageItf& storage, SenderItf& sender)
+    IdentifierPoolValidator uidValidator, StorageItf& storage, SenderItf& sender,
+    aos::statushandler::HandlerItf& statusHandler)
 {
     LOG_DBG() << "Init Launcher";
 
@@ -54,6 +55,7 @@ Error Launcher::Init(AllocatorItf& allocator, const Config& config,
     mAlertsProvider     = &alertsProvider;
     mIdentProvider      = &identProvider;
     mSender             = &sender;
+    mStatusHandler      = &statusHandler;
 
     auto err = mInstanceManager.Init(
         allocator, config, itemInfoProvider, storageState, ociSpec, gidValidator, uidValidator, storage);
@@ -399,33 +401,109 @@ void Launcher::NotifyInstancesStatusesChanged()
     // Serializes the notifications to deliver the changed statuses in order.
     LockGuard lock {mListenersMutex};
 
-    UniquePtr<StaticArray<InstanceStatus, cMaxNumInstances>> changedStatuses;
+    using InstanceStatusStaticArray = StaticArray<InstanceStatus, cMaxNumInstances>;
+
+    UniquePtr<InstanceStatusStaticArray>            changedStatuses;
+    UniquePtr<InstanceStatusStaticArray>            syncStatuses;
+    StaticArray<StaticString<cIDLen>, cMaxNumNodes> nodeIDs;
 
     {
         LockGuard updateLock {mUpdateMutex};
 
-        if (mChangedInstanceStatuses.IsEmpty()) {
-            return;
+        if (mSyncStatusHandler) {
+            mSyncStatusHandler = false;
+
+            if (syncStatuses = MakeUnique<InstanceStatusStaticArray>(mAllocator); !syncStatuses) {
+                LOG_ERR() << "Failed to allocate sync statuses" << Log::Field(AOS_ERROR_WRAP(ErrorEnum::eNoMemory));
+            } else if (auto err = syncStatuses->Assign(mInstanceStatuses); !err.IsNone()) {
+                LOG_ERR() << "Failed to copy sync statuses" << Log::Field(AOS_ERROR_WRAP(err));
+
+                syncStatuses.Reset();
+            }
+
+            for (const auto& node : mNodeManager.GetNodes()) {
+                if (auto err = nodeIDs.PushBack(node.GetInfo().mNodeID); !err.IsNone()) {
+                    LOG_ERR() << "Failed to add sync node" << Log::Field(AOS_ERROR_WRAP(err));
+                }
+            }
         }
 
-        changedStatuses = MakeUnique<StaticArray<InstanceStatus, cMaxNumInstances>>(mAllocator);
-        if (!changedStatuses) {
-            LOG_ERR() << "Failed to allocate changed statuses" << Log::Field(AOS_ERROR_WRAP(ErrorEnum::eNoMemory));
+        if (!mChangedInstanceStatuses.IsEmpty()) {
+            if (changedStatuses = MakeUnique<InstanceStatusStaticArray>(mAllocator); !changedStatuses) {
+                LOG_ERR() << "Failed to allocate changed statuses" << Log::Field(AOS_ERROR_WRAP(ErrorEnum::eNoMemory));
+            } else if (auto err = changedStatuses->Assign(mChangedInstanceStatuses); !err.IsNone()) {
+                LOG_ERR() << "Failed to copy changed statuses" << Log::Field(AOS_ERROR_WRAP(err));
 
-            return;
+                changedStatuses.Reset();
+            }
+
+            mChangedInstanceStatuses.Clear();
         }
+    }
 
-        if (auto err = changedStatuses->Assign(mChangedInstanceStatuses); !err.IsNone()) {
-            LOG_ERR() << "Failed to copy changed statuses" << Log::Field(AOS_ERROR_WRAP(err));
-
-            return;
+    if (syncStatuses) {
+        SyncStatusHandler(*syncStatuses, nodeIDs);
+    } else if (changedStatuses) {
+        for (const auto& status : *changedStatuses) {
+            if (auto err = mStatusHandler->SetInstanceStatus(status); !err.IsNone()) {
+                LOG_ERR() << "Failed to set instance status" << Log::Field(AOS_ERROR_WRAP(err));
+            }
         }
+    }
 
-        mChangedInstanceStatuses.Clear();
+    if (!changedStatuses) {
+        return;
     }
 
     for (auto& listener : mInstanceStatusListeners) {
         listener->OnInstancesStatusesChanged(*changedStatuses);
+    }
+}
+
+void Launcher::SyncStatusHandler(const Array<InstanceStatus>& statuses, const Array<StaticString<cIDLen>>& nodeIDs)
+{
+    LOG_DBG() << "Sync status handler" << Log::Field("count", statuses.Size());
+
+    if (auto err = mStatusHandler->ClearOrphanStatuses(); !err.IsNone()) {
+        LOG_ERR() << "Failed to clear orphan statuses" << Log::Field(AOS_ERROR_WRAP(err));
+    }
+
+    auto nodeStatuses = MakeUnique<StaticArray<InstanceStatus, cMaxNumInstances>>(mAllocator);
+    if (!nodeStatuses) {
+        LOG_ERR() << "Failed to allocate node statuses" << Log::Field(AOS_ERROR_WRAP(ErrorEnum::eNoMemory));
+
+        return;
+    }
+
+    // Set statuses of each node, including nodes without instances to remove their stale statuses.
+    for (const auto& nodeID : nodeIDs) {
+        nodeStatuses->Clear();
+
+        for (const auto& status : statuses) {
+            if (status.mNodeID != nodeID) {
+                continue;
+            }
+
+            if (auto err = nodeStatuses->PushBack(status); !err.IsNone()) {
+                LOG_ERR() << "Failed to add node status" << Log::Field(AOS_ERROR_WRAP(err));
+            }
+        }
+
+        if (auto err = mStatusHandler->SetNodeInstancesStatuses(nodeID, *nodeStatuses); !err.IsNone()) {
+            LOG_ERR() << "Failed to set node instances statuses" << Log::Field("nodeID", nodeID)
+                      << Log::Field(AOS_ERROR_WRAP(err));
+        }
+    }
+
+    // Instances failed to schedule have no node.
+    for (const auto& status : statuses) {
+        if (!status.mNodeID.IsEmpty()) {
+            continue;
+        }
+
+        if (auto err = mStatusHandler->SetInstanceStatus(status); !err.IsNone()) {
+            LOG_ERR() << "Failed to set instance status" << Log::Field(AOS_ERROR_WRAP(err));
+        }
     }
 }
 
@@ -462,6 +540,9 @@ Error Launcher::BalanceInstances(UniqueLock<Mutex>& lock, bool rebalance)
 
     FailActivatingInstances();
     UpdateInstanceStatuses();
+
+    // After balancing, the status handler gets all statuses to drop the statuses of removed instances.
+    mSyncStatusHandler = true;
 
     if (!runErr.IsNone()) {
         return AOS_ERROR_WRAP(runErr);

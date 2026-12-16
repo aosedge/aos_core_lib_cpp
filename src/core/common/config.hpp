@@ -1055,6 +1055,20 @@
 #endif
 
 /**
+ * Max number of runtime dependencies.
+ */
+#ifndef AOS_CONFIG_OCISPEC_MAX_NUM_RUNTIME_DEPS
+#define AOS_CONFIG_OCISPEC_MAX_NUM_RUNTIME_DEPS 16
+#endif
+
+/**
+ * Runtime dependency versions len.
+ */
+#ifndef AOS_CONFIG_OCISPEC_VERSIONS_DEPS_LEN
+#define AOS_CONFIG_OCISPEC_VERSIONS_DEPS_LEN 128
+#endif
+
+/**
  * Max spec parameter len.
  */
 #ifndef AOS_CONFIG_OCISPEC_MAX_SPEC_PARAM_LEN
@@ -1136,6 +1150,13 @@
  */
 #ifndef AOS_CONFIG_NODECONFIG_JSON_LEN
 #define AOS_CONFIG_NODECONFIG_JSON_LEN 4096
+#endif
+
+/**
+ * Max number of instance status listeners.
+ */
+#ifndef AOS_CONFIG_STATUSHANDLER_MAX_NUM_LISTENERS
+#define AOS_CONFIG_STATUSHANDLER_MAX_NUM_LISTENERS 8
 #endif
 
 #endif

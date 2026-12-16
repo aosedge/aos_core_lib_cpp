@@ -35,6 +35,9 @@ public:
      * Saves run requests to internal buffer and to storage.
      * Call when launcher receives RunInstances.
      *
+     * Priorities of the requested items are normalized: an item which other items depend on gets the highest priority
+     * of its dependents if it is higher than its own priority.
+     *
      * @param requests run requests to save.
      * @return Error.
      */
@@ -59,6 +62,8 @@ private:
     using CombinedRuntimesArray
         = StaticArray<StaticString<cRuntimeTypeLen>, oci::cMaxNumManifests * oci::cMaxNumRunners>;
 
+    Error NormalizePriorities(Array<size_t>& depths);
+    Error SortRequests(Array<size_t>& depths);
     Error GenerateInstances(
         const RunInstanceRequest& request, const Array<Node>& nodes, Array<SharedPtr<Instance>>& instances);
     Error CombinedRuntimes(

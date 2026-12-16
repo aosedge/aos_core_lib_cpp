@@ -16,6 +16,7 @@ set(TARGET_NAME launcher)
 
 set(SOURCES
     balancer.cpp
+    dependencychecker.cpp
     imageinfoprovider.cpp
     instance.cpp
     instancemanager.cpp
@@ -47,7 +48,7 @@ set(HEADERS
 # Libraries
 # ######################################################################################################################
 
-set(LIBRARIES aos::core::common::tools)
+set(LIBRARIES aos::core::common::statushandler aos::core::common::tools)
 
 # ######################################################################################################################
 # Target

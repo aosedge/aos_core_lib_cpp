@@ -213,7 +213,7 @@ RetWithError<SharedPtr<Instance>> InstanceManager::CreateInstance(const RunInsta
     auto id = InstanceIdent {
         request.mItemID, request.mVersion, request.mSubjectInfo.mSubjectID, index, request.mUpdateItemType};
     if (auto instance = FindReadyInstance(id); instance) {
-        if (auto err = UpdateIndexDigest(*instance, request.mIndexDigest); !err.IsNone()) {
+        if (auto err = UpdateFromRequest(*instance, request); !err.IsNone()) {
             return {nullptr, err};
         }
 
@@ -238,7 +238,7 @@ RetWithError<SharedPtr<Instance>> InstanceManager::CreateInstance(const RunInsta
     if (auto instance
         = FindReadyInstance(request.mItemID, request.mSubjectInfo.mSubjectID, nodeID, runtimeID, request.mVersion);
         instance) {
-        if (auto err = UpdateIndexDigest(*instance, request.mIndexDigest); !err.IsNone()) {
+        if (auto err = UpdateFromRequest(*instance, request); !err.IsNone()) {
             return {nullptr, err};
         }
 
@@ -778,16 +778,19 @@ UniquePtr<InstanceInfo> InstanceManager::CreateInfo(
     return info;
 }
 
-Error InstanceManager::UpdateIndexDigest(Instance& instance, const String& indexDigest)
+Error InstanceManager::UpdateFromRequest(Instance& instance, const RunInstanceRequest& request)
 {
-    if (instance.GetInfo().mIndexDigest == indexDigest) {
+    const auto& info = instance.GetInfo();
+
+    if (info.mIndexDigest == request.mIndexDigest && info.mPriority == request.mPriority) {
         return ErrorEnum::eNone;
     }
 
-    LOG_DBG() << "Update instance index digest" << Log::Field("instance", instance.GetInfo().mInstanceIdent)
-              << Log::Field("indexDigest", indexDigest);
+    LOG_DBG() << "Update instance from request" << Log::Field("instance", info.mInstanceIdent)
+              << Log::Field("indexDigest", request.mIndexDigest) << Log::Field("priority", request.mPriority);
 
-    instance.SetIndexDigest(indexDigest);
+    instance.SetIndexDigest(request.mIndexDigest);
+    instance.SetPriority(request.mPriority);
 
     if (auto err = mStorage->UpdateInstance(instance.GetInfo()); !err.IsNone()) {
         LOG_ERR() << "Can't update instance" << Log::Field("instance", instance.GetInfo().mInstanceIdent)
