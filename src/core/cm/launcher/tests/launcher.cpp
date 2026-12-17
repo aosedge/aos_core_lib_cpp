@@ -5239,6 +5239,7 @@ TEST_F(CMLauncherInstanceManagerTest, RunRequestsLoaderErrors)
         (void)nodes->Back().UpdateInfo(CreateNodeInfo(nodeID, 1000, 1024, {CreateRuntime(cRunnerRootfs)}));
     }
 
+    // cppcheck-suppress templateRecursion
     auto tooManyRequests = std::make_unique<StaticArray<RunInstanceRequest, cMaxNumInstances + 1>>();
 
     ASSERT_TRUE(tooManyRequests->Resize(cMaxNumInstances + 1).IsNone());
