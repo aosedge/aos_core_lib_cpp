@@ -38,8 +38,10 @@ Error Launcher::Init(AllocatorItf& allocator, const Config& config,
     common::imagemanager::ItemInfoProviderItf& itemInfoProvider, oci::OCISpecItf& ociSpec,
     unitconfig::NodeConfigProviderItf& nodeConfigProvider, storagestate::StorageStateItf& storageState,
     MonitoringProviderItf& monitorProvider, alerts::AlertsProviderItf& alertsProvider,
-    iamclient::IdentProviderItf& identProvider, IdentifierPoolValidator gidValidator,
-    IdentifierPoolValidator uidValidator, StorageItf& storage, SenderItf& sender)
+    iamclient::IdentProviderItf& identProvider,
+    IdentifierPoolValidator      gidValidator, // NOSONAR cpp:S5205 - no std::function in core lib
+    IdentifierPoolValidator      uidValidator, // NOSONAR cpp:S5205 - no std::function in core lib
+    StorageItf& storage, SenderItf& sender)
 {
     LOG_DBG() << "Init Launcher";
 

@@ -39,8 +39,8 @@ Error InstanceManager::RemoveInstances(Array<SharedPtr<Instance>>& instances, Pr
 
 Error InstanceManager::Init(AllocatorItf& allocator, const Config& config,
     common::imagemanager::ItemInfoProviderItf& itemInfoProvider, storagestate::StorageStateItf& storageState,
-    oci::OCISpecItf& ociSpec, IdentifierPoolValidator gidValidator, IdentifierPoolValidator uidValidator,
-    StorageItf& storage)
+    oci::OCISpecItf& ociSpec, IdentifierPoolValidator gidValidator, // NOSONAR cpp:S5205 - no std::function in core lib
+    IdentifierPoolValidator uidValidator, StorageItf& storage) // NOSONAR cpp:S5205 - no std::function in core lib
 {
     mAllocator = &allocator;
     mConfig    = config;

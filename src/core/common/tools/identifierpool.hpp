@@ -32,7 +32,7 @@ public:
      * @param validator identifier validator functor.
      * @return Error.
      */
-    Error Init(IdentifierPoolValidator validator)
+    Error Init(IdentifierPoolValidator validator) // NOSONAR cpp:S5205 - no std::function in core lib
     {
         mValidator = validator;
 
