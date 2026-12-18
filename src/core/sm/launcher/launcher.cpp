@@ -1100,10 +1100,10 @@ void Launcher::PrepareInstances(const Array<InstanceInfo>& startInstances, const
             SetInstanceState(*instanceData, InstanceStateEnum::eInactive);
         }
 
-        auto installItem = installItems.FindIf([&instance](const auto& item) {
-            return item.mID == instance.mItemID && item.mVersion == instance.mVersion;
-        });
-        if (installItem != installItems.end()) {
+        if (auto installItem = installItems.FindIf([&instance](const auto& item) {
+                return item.mID == instance.mItemID && item.mVersion == instance.mVersion;
+            });
+            installItem != installItems.end()) {
             err = installItem->mError;
         }
 
