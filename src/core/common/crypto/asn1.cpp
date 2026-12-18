@@ -29,9 +29,7 @@ RetWithError<StaticString<cTimeStrLen>> ConvertTimeToASN1Str(const Time& time)
 
     StaticString<cTimeStrLen> result;
 
-    (void)result.Resize(result.MaxSize());
-    (void)snprintf(result.Get(), result.Size(), "%04d%02d%02d%02d%02d%02dZ", year, month, day, hour, min, sec);
-    (void)result.Resize(strlen(result.CStr()));
+    (void)result.Format("%04d%02d%02d%02d%02d%02dZ", year, month, day, hour, min, sec);
 
     return {result, ErrorEnum::eNone};
 }

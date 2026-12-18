@@ -1917,7 +1917,7 @@ RetWithError<uuid::UUID> OpenSSLCryptoProvider::CreateUUIDv5(const uuid::UUID& s
 
     (void)sha1.Resize(sha1.MaxSize());
 
-    (void)SHA1(buffer.Get(), buffer.Size(), sha1.Get());
+    (void)SHA1(buffer.Get(), buffer.Size(), sha1.Get()); // NOSONAR cpp:S4790 - SHA-1 is mandated by RFC 4122 for UUIDv5
 
     // copy lowest 16 bytes
     uuid::UUID result = Array<uint8_t>(sha1.Get(), uuid::cUUIDSize);
