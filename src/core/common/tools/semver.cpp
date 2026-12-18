@@ -53,8 +53,8 @@ Error ValidateChars(const String& identifier, const char* allowedChars)
     for (const auto ch : identifier) {
         auto allowed = false;
 
-        for (size_t i = 0; i < strlen(allowedChars); i++) {
-            if (ch == allowedChars[i]) {
+        for (const char* allowedChar = allowedChars; *allowedChar != '\0'; ++allowedChar) {
+            if (ch == *allowedChar) {
                 allowed = true;
                 break;
             }

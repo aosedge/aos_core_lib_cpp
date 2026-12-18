@@ -146,6 +146,14 @@ static Error ParseDN(const mbedtls_x509_name& dn, String& result)
     return ErrorEnum::eNone;
 }
 
+static int SeedDRBG(mbedtls_ctr_drbg_context& ctrDrbg, mbedtls_entropy_context& entropy)
+{
+    constexpr char cPers[] = "test";
+
+    return mbedtls_ctr_drbg_seed(
+        &ctrDrbg, mbedtls_entropy_func, &entropy, reinterpret_cast<const uint8_t*>(cPers), sizeof(cPers) - 1);
+}
+
 static Error ParsePrivateKey(const String& pemCAKey, mbedtls_pk_context& privKey)
 {
     mbedtls_ctr_drbg_context ctrDrbg;
@@ -157,11 +165,7 @@ static Error ParsePrivateKey(const String& pemCAKey, mbedtls_pk_context& privKey
     mbedtls_entropy_init(&entropy);
     [[maybe_unused]] auto freeEntropy = DeferRelease(&entropy, mbedtls_entropy_free);
 
-    const char* pers = "test";
-
-    if (auto ret = mbedtls_ctr_drbg_seed(
-            &ctrDrbg, mbedtls_entropy_func, &entropy, reinterpret_cast<const uint8_t*>(pers), strlen(pers));
-        ret != 0) {
+    if (auto ret = SeedDRBG(ctrDrbg, entropy); ret != 0) {
         return AOS_ERROR_WRAP(ret);
     }
 
@@ -251,7 +255,7 @@ static Error CreateClientCert(const mbedtls_x509_csr& csr, const mbedtls_pk_cont
         return AOS_ERROR_WRAP(ret);
     }
 
-    (void)pemClientCert.Resize(strlen(pemClientCert.Get()));
+    (void)pemClientCert.Resize(strnlen(pemClientCert.Get(), pemClientCert.MaxSize()));
 
     return aos::ErrorEnum::eNone;
 }
@@ -2045,11 +2049,7 @@ Error MbedTLSCryptoProvider::MbedTLSRSAPrivKey::Decrypt(
     mbedtls_entropy_init(&entropy);
     [[maybe_unused]] auto freeEntropy = DeferRelease(&entropy, mbedtls_entropy_free);
 
-    const char* pers = "test";
-
-    if (auto ret = mbedtls_ctr_drbg_seed(
-            &ctrDrbg, mbedtls_entropy_func, &entropy, reinterpret_cast<const uint8_t*>(pers), strlen(pers));
-        ret != 0) {
+    if (auto ret = SeedDRBG(ctrDrbg, entropy); ret != 0) {
         return AOS_ERROR_WRAP(ret);
     }
 

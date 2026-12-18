@@ -486,7 +486,8 @@ public:
      * @param object object to adopt.
      * @param deleter functor destroying the adopted object.
      */
-    SharedAdoptControlBlock(AllocatorItf& allocator, T* object, Deleter deleter)
+    SharedAdoptControlBlock(
+        AllocatorItf& allocator, T* object, Deleter deleter) // NOSONAR cpp:S5205 - no std::function in core lib
         : SharedControlBlock(allocator)
         , mObject(object)
         , mDeleter(deleter)
@@ -532,7 +533,7 @@ public:
      * @param deleter functor destroying the object.
      */
     SharedPtr(AllocatorItf* allocator = nullptr, T* object = nullptr, // NOSONAR cpp:S1709
-        Deleter deleter = SmartPtrDeleter<T>)
+        Deleter deleter = SmartPtrDeleter<T>) // NOSONAR cpp:S5205 - no std::function in core lib
     {
         Adopt(allocator, object, deleter);
     }
@@ -617,7 +618,8 @@ public:
      * @param object new object.
      * @param deleter functor destroying the object.
      */
-    void Reset(AllocatorItf* allocator = nullptr, T* object = nullptr, Deleter deleter = SmartPtrDeleter<T>)
+    void Reset(AllocatorItf* allocator = nullptr, T* object = nullptr,
+        Deleter deleter = SmartPtrDeleter<T>) // NOSONAR cpp:S5205 - no std::function in core lib
     {
         if (mControlBlock) {
             (void)mControlBlock->Give();
@@ -684,7 +686,7 @@ private:
     {
     }
 
-    void Adopt(AllocatorItf* allocator, T* object, Deleter deleter)
+    void Adopt(AllocatorItf* allocator, T* object, Deleter deleter) // NOSONAR cpp:S5205 - no std::function in core lib
     {
         if (!allocator || !object) {
             return;

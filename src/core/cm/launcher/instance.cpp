@@ -230,10 +230,9 @@ RetWithError<bool> Instance::OverrideEnvVars(const OverrideEnvVarsRequest& envVa
         }
 
         for (const auto& overrideVar : item.mVariables) {
-            auto existingVar = newEnvVars->FindIf(
-                [&overrideVar](const EnvVar& envVar) { return envVar.mName == overrideVar.mName; });
-
-            if (existingVar != newEnvVars->end()) {
+            if (auto existingVar = newEnvVars->FindIf(
+                    [&overrideVar](const EnvVar& envVar) { return envVar.mName == overrideVar.mName; });
+                existingVar != newEnvVars->end()) {
                 existingVar->mValue = overrideVar.mValue;
 
                 continue;
@@ -573,7 +572,7 @@ Error ServiceInstance::LoadSMInfo(NodeItf& node, const String& runtimeID)
     return ErrorEnum::eNone;
 }
 
-size_t ServiceInstance::GetRequestedCPU(const NodeItf& node)
+size_t ServiceInstance::GetRequestedCPU(const NodeItf& node) const
 {
     assert(GetItemConfig());
 
@@ -599,7 +598,7 @@ size_t ServiceInstance::GetRequestedCPU(const NodeItf& node)
     return requestedCPU;
 }
 
-size_t ServiceInstance::GetRequestedRAM(const NodeItf& node)
+size_t ServiceInstance::GetRequestedRAM(const NodeItf& node) const
 {
     assert(GetItemConfig());
 
@@ -625,7 +624,7 @@ size_t ServiceInstance::GetRequestedRAM(const NodeItf& node)
     return requestedRAM;
 }
 
-size_t ServiceInstance::GetReqStateSize(const NodeConfig& nodeConfig)
+size_t ServiceInstance::GetReqStateSize(const NodeConfig& nodeConfig) const
 {
     size_t requestedState = 0;
     auto   quota          = GetItemConfig()->mQuotas.mStateLimit;
@@ -639,7 +638,7 @@ size_t ServiceInstance::GetReqStateSize(const NodeConfig& nodeConfig)
     return requestedState;
 }
 
-size_t ServiceInstance::GetReqStorageSize(const NodeConfig& nodeConfig)
+size_t ServiceInstance::GetReqStorageSize(const NodeConfig& nodeConfig) const
 {
     size_t requestedStorage = 0;
     auto   quota            = GetItemConfig()->mQuotas.mStorageLimit;

@@ -1642,19 +1642,24 @@ Error NetworkManager::ReconcileInstances()
                       << Log::Field("hostIfName", entry.mHostIfName) << Log::Field(err);
         }
 
-        if (alive) {
-            err = InitInstance(entry.mInstanceID, entry.mNetworkID);
-            if (err.IsNone()) {
-                if (auto dnsErr = EnsureDNSServer(entry.mNetworkID).mError; !dnsErr.IsNone()) {
-                    LOG_WRN() << "Failed to adopt DNS server for running instance"
-                              << Log::Field("networkID", entry.mNetworkID) << Log::Field(dnsErr);
-                }
+        auto adopted = false;
 
-                continue;
+        if (alive) {
+            if (err = InitInstance(entry.mInstanceID, entry.mNetworkID); err.IsNone()) {
+                adopted = true;
+            } else {
+                LOG_WRN() << "Failed to adopt leftover instance, falling back to cleanup"
+                          << Log::Field("instanceID", entry.mInstanceID) << Log::Field(err);
+            }
+        }
+
+        if (adopted) {
+            if (auto dnsErr = EnsureDNSServer(entry.mNetworkID).mError; !dnsErr.IsNone()) {
+                LOG_WRN() << "Failed to adopt DNS server for running instance"
+                          << Log::Field("networkID", entry.mNetworkID) << Log::Field(dnsErr);
             }
 
-            LOG_WRN() << "Failed to adopt leftover instance, falling back to cleanup"
-                      << Log::Field("instanceID", entry.mInstanceID) << Log::Field(err);
+            continue;
         }
 
         err = EnsureDNSServer(entry.mNetworkID).mError;
@@ -1888,10 +1893,9 @@ void NetworkManager::RemoveUnusedDNSServer(const String& instanceID, const Strin
     LockGuard lock {mMutex};
 
     // Another instance may have started on the network meanwhile and already uses the server.
-    if (auto network = mRuntimeCache.Find(networkID); network != mRuntimeCache.end()) {
-        if (network->mSecond.ContainsIf([&instanceID](const auto& item) { return item.mFirst != instanceID; })) {
-            return;
-        }
+    if (auto network = mRuntimeCache.Find(networkID); network != mRuntimeCache.end()
+        && network->mSecond.ContainsIf([&instanceID](const auto& item) { return item.mFirst != instanceID; })) {
+        return;
     }
 
     if (auto err = RemoveDNSServer(networkID); !err.IsNone()) {

@@ -67,7 +67,10 @@ public:
      * @param validator validator callback.
      * @return Error.
      */
-    Error Init(IdentifierPoolValidator validator) { return mPool.Init(validator); }
+    Error Init(IdentifierPoolValidator validator) // NOSONAR cpp:S5205 - no std::function in core lib
+    {
+        return mPool.Init(validator);
+    }
 
     /**
      * Returns an identifier for a key.

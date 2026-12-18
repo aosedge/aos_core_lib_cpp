@@ -1100,10 +1100,10 @@ void Launcher::PrepareInstances(const Array<InstanceInfo>& startInstances, const
             SetInstanceState(*instanceData, InstanceStateEnum::eInactive);
         }
 
-        auto installItem = installItems.FindIf([&instance](const auto& item) {
-            return item.mID == instance.mItemID && item.mVersion == instance.mVersion;
-        });
-        if (installItem != installItems.end()) {
+        if (auto installItem = installItems.FindIf([&instance](const auto& item) {
+                return item.mID == instance.mItemID && item.mVersion == instance.mVersion;
+            });
+            installItem != installItems.end()) {
             err = installItem->mError;
         }
 
@@ -1370,8 +1370,8 @@ void Launcher::StartInstances(const Array<InstanceInfo>& startInstances, Array<I
     LOG_INF() << "[profiling] Start instances end";
 }
 
-void Launcher::RecoverItems(
-    const Array<InstanceIdent>& instances, Array<InstallItem>& recoveredItems, AddInstanceTaskFunc addRetryTask)
+void Launcher::RecoverItems(const Array<InstanceIdent>& instances, Array<InstallItem>& recoveredItems,
+    AddInstanceTaskFunc addRetryTask) // NOSONAR cpp:S5205 - no std::function in core lib
 {
     const auto isBroken = [](const InstanceData& instanceData) { return instanceData.mBrokenItem; };
 
@@ -1497,8 +1497,8 @@ void Launcher::RecoverUpdateItems(Array<InstallItem>& recoveredItems, size_t fir
     }
 }
 
-void Launcher::RetryRecoveredInstance(
-    const InstanceIdent& instance, InstanceData& instanceData, AddInstanceTaskFunc addRetryTask)
+void Launcher::RetryRecoveredInstance(const InstanceIdent& instance, InstanceData& instanceData,
+    AddInstanceTaskFunc addRetryTask) // NOSONAR cpp:S5205 - no std::function in core lib
 {
     if (auto err = (this->*addRetryTask)(instanceData); !err.IsNone()) {
         LOG_ERR() << "Failed to retry instance" << Log::Field("instance", instance) << Log::Field(AOS_ERROR_WRAP(err));
