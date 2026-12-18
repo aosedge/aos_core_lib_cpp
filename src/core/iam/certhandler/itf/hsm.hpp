@@ -121,6 +121,34 @@ public:
     virtual Error ValidateRootCertificates(Array<CertInfo>& validCerts) = 0;
 
     /**
+     * Returns the value of the application data object stored in the module token.
+     *
+     * @param label data object label.
+     * @param[out] value data object value.
+     * @return Error: eNotFound if there is no such object or the token is not initialized.
+     */
+    virtual Error GetData(const String& label, String& value) = 0;
+
+    /**
+     * Stores the application data object in the module token: the existing object, if any, is replaced by a new one
+     * with the given value.
+     *
+     * @param label data object label.
+     * @param value data object value.
+     * @return Error: eWrongState if the token is not initialized.
+     */
+    virtual Error SetData(const String& label, const String& value) = 0;
+
+    /**
+     * Removes the application data object from the module token. Succeeds if there is no such object or the token is
+     * not initialized.
+     *
+     * @param label data object label.
+     * @return Error.
+     */
+    virtual Error RemoveData(const String& label) = 0;
+
+    /**
      * Destroys object instance.
      */
     virtual ~HSMItf() = default;

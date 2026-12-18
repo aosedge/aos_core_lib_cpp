@@ -398,6 +398,15 @@ public:
         ObjectHandle handle, const Array<AttributeType>& types, Array<Array<uint8_t>>& values) const;
 
     /**
+     * Modifies attribute values of the specified object.
+     *
+     * @param handle object handle.
+     * @param attributes attributes to be modified.
+     * @return Error.
+     */
+    Error SetAttributeValues(ObjectHandle handle, const Array<ObjectAttribute>& attributes);
+
+    /**
      * Searches for token and session objects that match a template.
      *
      * @param templ template for search operation.

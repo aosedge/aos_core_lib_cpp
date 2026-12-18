@@ -25,7 +25,6 @@ set(HEADERS
     monitoring.hpp
     network.hpp
     permissions.hpp
-    provisioning.hpp
     state.hpp
     unitconfig.hpp
     unitstatus.hpp

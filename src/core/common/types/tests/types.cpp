@@ -21,7 +21,6 @@
 #include <core/common/types/monitoring.hpp>
 #include <core/common/types/network.hpp>
 #include <core/common/types/permissions.hpp>
-#include <core/common/types/provisioning.hpp>
 #include <core/common/types/state.hpp>
 #include <core/common/types/unitconfig.hpp>
 #include <core/common/types/unitstatus.hpp>
@@ -383,7 +382,7 @@ TEST(CommonTest, StructsCompare)
 
     DesiredNodeStateInfo desiredState;
     desiredState.mNodeID = "node";
-    desiredState.mState  = DesiredNodeStateEnum::eProvisioned;
+    desiredState.mState  = DesiredNodeStateEnum::eAttached;
 
     CheckCompare<DesiredNodeStateInfo>(desiredState,
         {[](DesiredNodeStateInfo& d) { d.mNodeID = "other"; },

@@ -62,7 +62,7 @@ void ResetInstanceStatusStorage()
 }
 
 void SetNodeInfo(UnitNodeInfo& nodeInfo, const String& nodeID, const String& nodeType,
-    const NodeState& state = NodeStateEnum::eProvisioned, bool isConnected = true, Error error = ErrorEnum::eNone)
+    const NodeState& state = NodeStateEnum::eAttached, bool isConnected = true, Error error = ErrorEnum::eNone)
 {
     nodeInfo.mNodeID      = nodeID;
     nodeInfo.mNodeType    = nodeType;
@@ -102,7 +102,7 @@ void SetNodeInfo(UnitNodeInfo& nodeInfo, const String& nodeID, const String& nod
 }
 
 void CreateNodeInfo(UnitStatus& unitStatus, const String& nodeID, const String& nodeType,
-    const NodeState& state = NodeStateEnum::eProvisioned, bool isConnected = true, Error error = ErrorEnum::eNone)
+    const NodeState& state = NodeStateEnum::eAttached, bool isConnected = true, Error error = ErrorEnum::eNone)
 {
     if (!unitStatus.mNodes.HasValue()) {
         unitStatus.mNodes.EmplaceValue();
@@ -114,7 +114,7 @@ void CreateNodeInfo(UnitStatus& unitStatus, const String& nodeID, const String& 
 }
 
 void ChangeNodeInfo(UnitStatus& unitStatus, const String& nodeID, const String& nodeType,
-    const NodeState& state = NodeStateEnum::eProvisioned, bool isConnected = true, Error error = ErrorEnum::eNone)
+    const NodeState& state = NodeStateEnum::eAttached, bool isConnected = true, Error error = ErrorEnum::eNone)
 {
     auto it = unitStatus.mNodes->FindIf([&nodeID](const UnitNodeInfo& nodeInfo) { return nodeInfo.mNodeID == nodeID; });
     EXPECT_NE(it, unitStatus.mNodes->end());
@@ -657,7 +657,7 @@ TEST_F(UpdateManagerTest, SendDeltaUnitStatus)
         mNodeInfoListener->OnNodeInfoChanged(nodeInfo);
     }
 
-    ChangeNodeInfo(*expectedUnitStatus, nodeIDs[0], nodeTypes[0], NodeStateEnum::eProvisioned, false);
+    ChangeNodeInfo(*expectedUnitStatus, nodeIDs[0], nodeTypes[0], NodeStateEnum::eAttached, false);
 
     mNodeInfoListener->OnNodeInfoChanged(expectedUnitStatus->mNodes.GetValue()[0]);
 
@@ -819,7 +819,7 @@ TEST_F(UpdateManagerTest, ProcessFullDesiredStatus)
     // Set desired node states
 
     desiredStatus->mNodes.EmplaceBack(DesiredNodeStateInfo {"node1", DesiredNodeStateEnum::ePaused});
-    desiredStatus->mNodes.EmplaceBack(DesiredNodeStateInfo {"node2", DesiredNodeStateEnum::eProvisioned});
+    desiredStatus->mNodes.EmplaceBack(DesiredNodeStateInfo {"node2", DesiredNodeStateEnum::eAttached});
 
     // Set desired unit config
 
@@ -861,7 +861,7 @@ TEST_F(UpdateManagerTest, ProcessFullDesiredStatus)
     // Set expected node infos
 
     CreateNodeInfo(*expectedUnitStatus, "node1", "type1", NodeStateEnum::ePaused, true);
-    CreateNodeInfo(*expectedUnitStatus, "node2", "type2", NodeStateEnum::eProvisioned, true);
+    CreateNodeInfo(*expectedUnitStatus, "node2", "type2", NodeStateEnum::eAttached, true);
 
     // Set expected unit config status
 
@@ -1211,7 +1211,7 @@ TEST_F(UpdateManagerTest, SetUpdateStatuses)
 
     // Set expected node infos
 
-    CreateNodeInfo(*expectedUnitStatus, "node1", "type1", NodeStateEnum::eProvisioned, true, ErrorEnum::eFailed);
+    CreateNodeInfo(*expectedUnitStatus, "node1", "type1", NodeStateEnum::eAttached, true, ErrorEnum::eFailed);
 
     // Set expected unit config status
 
@@ -3165,7 +3165,7 @@ TEST_F(UpdateManagerErrorTest, UpdateStepsAllocationFailures)
     auto updateManager = CreateAndStartUpdateManager();
     auto desiredStatus = std::make_unique<DesiredStatus>();
 
-    desiredStatus->mNodes.EmplaceBack(DesiredNodeStateInfo {"node1", DesiredNodeStateEnum::eProvisioned});
+    desiredStatus->mNodes.EmplaceBack(DesiredNodeStateInfo {"node1", DesiredNodeStateEnum::eAttached});
 
     std::atomic_int numResumes {0};
     std::atomic_int numRuns {0};
@@ -3458,7 +3458,7 @@ TEST_F(UpdateManagerErrorTest, InstallUpdateItemsErrors)
     auto updateManager = CreateAndStartUpdateManager();
     auto desiredStatus = std::make_unique<DesiredStatus>();
 
-    desiredStatus->mNodes.EmplaceBack(DesiredNodeStateInfo {"node1", DesiredNodeStateEnum::eProvisioned});
+    desiredStatus->mNodes.EmplaceBack(DesiredNodeStateInfo {"node1", DesiredNodeStateEnum::eAttached});
     CreateUpdateItemInfo(*desiredStatus, "item1", UpdateItemTypeEnum::eService, "1.0.0");
 
     EXPECT_CALL(mImageManagerMock, InstallItem(_)).Times(0);
@@ -3525,7 +3525,7 @@ TEST_F(UpdateManagerErrorTest, LaunchInstancesErrors)
 
     // Run instances fails: update is finished without waiting instances
 
-    desiredStatus->mNodes.EmplaceBack(DesiredNodeStateInfo {"node1", DesiredNodeStateEnum::eProvisioned});
+    desiredStatus->mNodes.EmplaceBack(DesiredNodeStateInfo {"node1", DesiredNodeStateEnum::eAttached});
 
     EXPECT_CALL(mLauncherMock, RunInstances(_, _)).WillOnce(Return(ErrorEnum::eFailed));
     EXPECT_CALL(mLauncherMock, GetInstancesStatuses(_)).Times(0);
@@ -3541,7 +3541,7 @@ TEST_F(UpdateManagerErrorTest, WaitInstancesActive)
     auto updateManager = CreateAndStartUpdateManager();
     auto desiredStatus = std::make_unique<DesiredStatus>();
 
-    desiredStatus->mNodes.EmplaceBack(DesiredNodeStateInfo {"node1", DesiredNodeStateEnum::eProvisioned});
+    desiredStatus->mNodes.EmplaceBack(DesiredNodeStateInfo {"node1", DesiredNodeStateEnum::eAttached});
 
     auto activatingStatuses = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
 
@@ -3645,7 +3645,7 @@ TEST_F(UpdateManagerErrorTest, NewDesiredStatusDuringUpdate)
 
     // Each next desired status differs by one field and cancels current update
 
-    desiredStatus->mNodes.EmplaceBack(DesiredNodeStateInfo {"node1", DesiredNodeStateEnum::eProvisioned});
+    desiredStatus->mNodes.EmplaceBack(DesiredNodeStateInfo {"node1", DesiredNodeStateEnum::eAttached});
     EXPECT_TRUE(updateManager->ProcessDesiredStatus(*desiredStatus).IsNone());
 
     desiredStatus->mUnitConfig.EmplaceValue();
