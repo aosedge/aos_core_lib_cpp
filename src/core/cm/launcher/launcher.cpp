@@ -377,12 +377,11 @@ void Launcher::UpdateInstanceStatuses()
                   << Log::Field("runtimeID", status.mRuntimeID) << Log::Field("manifestDigest", status.mManifestDigest)
                   << Log::Field("state", status.mState) << Log::Field(status.mError);
 
-        auto changedStatus = mChangedInstanceStatuses.FindIf([&status](const InstanceStatus& item) {
-            return static_cast<const InstanceIdent&>(item) == static_cast<const InstanceIdent&>(status)
-                && item.mVersion == status.mVersion;
-        });
-
-        if (changedStatus != mChangedInstanceStatuses.end()) {
+        if (auto changedStatus = mChangedInstanceStatuses.FindIf([&status](const InstanceStatus& item) {
+                return static_cast<const InstanceIdent&>(item) == static_cast<const InstanceIdent&>(status)
+                    && item.mVersion == status.mVersion;
+            });
+            changedStatus != mChangedInstanceStatuses.end()) {
             *changedStatus = status;
 
             continue;

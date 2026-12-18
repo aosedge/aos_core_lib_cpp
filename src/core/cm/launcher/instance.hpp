@@ -444,10 +444,10 @@ public:
 private:
     static constexpr auto cDefaultResourceRation = 50.0;
 
-    size_t GetRequestedCPU(const NodeItf& node);
-    size_t GetRequestedRAM(const NodeItf& node);
-    size_t GetReqStateSize(const NodeConfig& nodeConfig);
-    size_t GetReqStorageSize(const NodeConfig& nodeConfig);
+    size_t GetRequestedCPU(const NodeItf& node) const;
+    size_t GetRequestedRAM(const NodeItf& node) const;
+    size_t GetReqStateSize(const NodeConfig& nodeConfig) const;
+    size_t GetReqStorageSize(const NodeConfig& nodeConfig) const;
 
     size_t ClampResource(size_t value, const Optional<size_t>& quota) const;
     size_t GetReqCPUFromNodeConfig(const Optional<size_t>& quota, const Optional<ResourceRatios>& nodeRatios) const;
