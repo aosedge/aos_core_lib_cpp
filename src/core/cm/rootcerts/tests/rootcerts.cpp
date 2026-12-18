@@ -76,6 +76,13 @@ std::unique_ptr<UnitRootCertificates> CreateUnitRootCertificates(
  * Suite
  **********************************************************************************************************************/
 
+class FailingAllocator : public HeapAllocator {
+public:
+    void* Allocate(size_t size) override { return mFail ? nullptr : HeapAllocator::Allocate(size); }
+
+    bool mFail {};
+};
+
 class RootCertsTest : public Test {
 protected:
     void SetUp() override
@@ -152,7 +159,7 @@ protected:
             }));
     }
 
-    HeapAllocator                          mAllocator;
+    FailingAllocator                       mAllocator;
     iamclient::CertHandlerMock             mCertHandlerMock;
     nodeinfoprovider::NodeInfoProviderMock mNodeInfoProviderMock;
     cloudconnection::CloudConnectionMock   mCloudConnectionMock;
@@ -343,6 +350,26 @@ TEST_F(RootCertsTest, SendPartialUpdateError)
     ExpectGetRootCerts("node1", {'e'});
 
     EXPECT_CALL(mSenderMock, SendUnitRootCertificates(_)).WillOnce(Return(ErrorEnum::eTimeout));
+
+    mNodeInfoListener->OnNodeInfoChanged(*nodeInfo);
+}
+
+TEST_F(RootCertsTest, NoMemory)
+{
+    mAllocator.mFail = true;
+
+    // Full snapshot can't be allocated: nothing is sent
+
+    EXPECT_CALL(mNodeInfoProviderMock, GetAllNodeIDs(_)).WillOnce(Return(ErrorEnum::eNone));
+
+    mConnectionListener->OnConnect();
+
+    // Partial update can't be allocated: nothing is sent
+
+    auto nodeInfo = std::make_unique<UnitNodeInfo>();
+
+    nodeInfo->mNodeID      = "node1";
+    nodeInfo->mIsConnected = true;
 
     mNodeInfoListener->OnNodeInfoChanged(*nodeInfo);
 }

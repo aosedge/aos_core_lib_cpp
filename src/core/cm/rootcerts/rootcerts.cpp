@@ -149,6 +149,10 @@ Error RootCerts::SendFullSnapshot()
     auto unitRootCerts = MakeUnique<UnitRootCertificates>(mAllocator);
     auto nodeInfo      = MakeUnique<UnitNodeInfo>(mAllocator);
 
+    if (!unitRootCerts || !nodeInfo) {
+        return AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
+    }
+
     unitRootCerts->mIsPartial = false;
 
     for (const auto& nodeID : nodeIDs) {
@@ -196,6 +200,9 @@ Error RootCerts::SendRootCertUpdate(const String& nodeID)
     }
 
     auto unitRootCerts = MakeUnique<UnitRootCertificates>(mAllocator);
+    if (!unitRootCerts) {
+        return AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
+    }
 
     unitRootCerts->mIsPartial = true;
 
