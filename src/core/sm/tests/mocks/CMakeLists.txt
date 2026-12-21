@@ -21,6 +21,7 @@ set(HEADERS
     networkmanagermock.hpp
     rebootermock.hpp
     resourcemanagermock.hpp
+    statushandlermock.hpp
     storagemock.hpp
     updatecheckermock.hpp
 )
