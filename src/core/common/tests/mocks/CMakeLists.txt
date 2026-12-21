@@ -37,6 +37,7 @@ set(HEADERS
     permhandlermock.hpp
     permprovidermock.hpp
     spaceallocatormock.hpp
+    statushandlermock.hpp
 )
 
 # ######################################################################################################################
