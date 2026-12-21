@@ -28,8 +28,8 @@ set(INSTALL_HEADERS
     aos_core_cm_unitconfig
 )
 
-set(INSTALL_LIBRARIES aos_core_cm_alerts aos_core_cm_monitoring aos_core_cm_rootcerts aos_core_cm_storagestate
-                      aos_core_cm_updatemanager
+set(INSTALL_LIBRARIES aos_core_cm_alerts aos_core_cm_monitoring aos_core_cm_rootcerts aos_core_cm_statushandler
+                      aos_core_cm_storagestate aos_core_cm_updatemanager
 )
 
 if(WITH_TEST)
@@ -64,6 +64,7 @@ add_subdirectory(monitoring)
 add_subdirectory(nodeinfoprovider)
 add_subdirectory(rootcerts)
 add_subdirectory(smcontroller)
+add_subdirectory(statushandler)
 add_subdirectory(storagestate)
 add_subdirectory(unitconfig)
 add_subdirectory(updatemanager)
