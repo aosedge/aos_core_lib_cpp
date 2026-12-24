@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <future>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <mutex>
@@ -2588,6 +2589,71 @@ TEST_F(CMLauncherTest, ServiceUpdate)
 
     // Stop launcher
     mLauncher.UnsubscribeListener(instanceStatusListener);
+TEST_F(CMLauncherTest, NodeConnectsAfterInstancesStatuses)
+{
+    using namespace std::chrono_literals;
+
+    mStorageState.Init();
+    mStorageState.SetTotalStateSize(1024);
+    mStorageState.SetTotalStorageSize(1024);
+
+    mNodeInfoProvider.Init();
+    mImageStore.Init();
+    mInstanceStatusProvider.Init();
+    mMonitoringProvider.Init();
+    mResourceManager.Init();
+    mStorage.Init();
+
+    auto nodeInfo = CreateNodeInfo(
+        cNodeIDLocalSM, 1000, 1024, {CreateRuntime(cRunnerRunc)}, {}, NodeStateEnum::eProvisioned, false);
+    mNodeInfoProvider.AddNodeInfo(cNodeIDLocalSM, nodeInfo);
+
+    auto nodeConfig = std::make_unique<NodeConfig>();
+    CreateNodeConfig(*nodeConfig, cNodeIDLocalSM);
+    mResourceManager.SetNodeConfig(cNodeIDLocalSM, cNodeTypeVM, *nodeConfig);
+
+    auto nodeMonitoring = std::make_unique<monitoring::NodeMonitoringData>();
+    CreateNodeMonitoring(*nodeMonitoring, cNodeIDLocalSM, 0.0);
+    mMonitoringProvider.SetAverageMonitoring(cNodeIDLocalSM, *nodeMonitoring);
+
+    oci::ItemConfig itemConfig;
+    CreateItemConfig(itemConfig, {cRunnerRunc});
+    AddItem(cService1, cImageID1, itemConfig, CreateImageConfig(), "1.0.0");
+
+    mInstanceRunner.Init(mLauncher, true, aos::InstanceStateEnum::eActive);
+
+    ASSERT_TRUE(mLauncher
+                    .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
+                        mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
+                        ValidateGID, ValidateUID, mStorage, mSender)
+                    .IsNone());
+
+    ASSERT_TRUE(mLauncher.Start().IsNone());
+
+    // SM sends its instances statuses before the SM info: the node is still disconnected.
+    mInstanceRunner.SendInitialStatuses(cNodeIDLocalSM);
+
+    auto runRequest = std::make_unique<StaticArray<RunInstanceRequest, cMaxNumInstances>>();
+    runRequest->PushBack(CreateRunRequest(cService1, cSubject1, 50, 1, "", {}, UpdateItemTypeEnum::eService, "1.0.0"));
+
+    auto runStatuses = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
+    auto runResult
+        = std::async(std::launch::async, [&]() { return mLauncher.RunInstances(*runRequest, *runStatuses); });
+
+    EXPECT_EQ(runResult.wait_for(100ms), std::future_status::timeout);
+
+    // The SM info connects the node: only the connection status of the node info changes.
+    nodeInfo.mIsConnected = true;
+    mNodeInfoProvider.AddNodeInfo(cNodeIDLocalSM, nodeInfo);
+
+    EXPECT_EQ(runResult.wait_for(2s), std::future_status::ready);
+
+    ASSERT_TRUE(mLauncher.Stop().IsNone());
+
+    EXPECT_TRUE(runResult.get().IsNone());
+    EXPECT_EQ(mInstanceRunner.GetRunRequests().count(cNodeIDLocalSM), 1);
+}
+
     ASSERT_TRUE(mLauncher.Stop().IsNone());
 }
 

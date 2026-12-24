@@ -706,10 +706,12 @@ void Launcher::OnNodeInfoChanged(const UnitNodeInfo& info)
         if (auto err = mProcessUpdatesCondVar.NotifyAll(); !err.IsNone()) {
             LOG_ERR() << "Can't notify process updates" << Log::Field(AOS_ERROR_WRAP(err));
         }
+    }
 
-        if (auto err = mAllNodesConnectedCondVar.NotifyAll(); !err.IsNone()) {
-            LOG_ERR() << "Can't notify nodes connected" << Log::Field(AOS_ERROR_WRAP(err));
-        }
+    // SM sends its instances statuses before the SM info, so the node may become connected on the connection status
+    // change only, which isn't reported as a node info change.
+    if (auto err = mAllNodesConnectedCondVar.NotifyAll(); !err.IsNone()) {
+        LOG_ERR() << "Can't notify nodes connected" << Log::Field(AOS_ERROR_WRAP(err));
     }
 }
 
