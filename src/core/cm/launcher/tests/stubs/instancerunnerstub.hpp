@@ -106,8 +106,7 @@ public:
     MOCK_METHOD(void, OnRunRequest, ());
 
     // InstanceRunnerItf
-    Error RunInstances(
-        const String& nodeID, const Array<aos::InstanceInfo>& instances, Array<InstanceStatus>& runStatuses) override
+    Error RunInstances(const String& nodeID, const Array<aos::InstanceInfo>& instances) override
     {
         {
             std::lock_guard lock {mMutex};
@@ -119,11 +118,9 @@ public:
             mRunRequestsCondVar.notify_all();
         }
 
-        runStatuses.Clear();
-
         if (mStatusReceiver != nullptr) {
             std::shared_ptr<std::vector<InstanceStatus>> statuses;
-            std::vector<InstanceStatus>                  initialStatuses;
+            std::shared_ptr<std::vector<InstanceStatus>> initialStatuses;
 
             {
                 std::lock_guard lock {mMutex};
@@ -154,25 +151,23 @@ public:
 
                 statuses = std::make_shared<std::vector<InstanceStatus>>(mInstanceStatuses);
 
-                initialStatuses = mAutoUpdateStatuses ? GetInitialStatuses(nodeID.CStr(), *statuses) : *statuses;
+                initialStatuses = std::make_shared<std::vector<InstanceStatus>>(
+                    mAutoUpdateStatuses ? GetInitialStatuses(nodeID.CStr(), *statuses) : *statuses);
                 mNodeStatuses[nodeID.CStr()] = *statuses;
-            }
-
-            // As SM does, return the last reported statuses for unchanged instances and activating state for new or
-            // changed ones. The final statuses are reported asynchronously.
-            for (const auto& status : initialStatuses) {
-                if (auto err = runStatuses.PushBack(status); !err.IsNone()) {
-                    return err;
-                }
             }
 
             OnRunRequest();
 
             std::lock_guard lock {mThreadsMutex};
 
-            mThreads.emplace_back([receiver = mStatusReceiver, nodeID, statuses]() mutable {
-                Array<InstanceStatus> arr(statuses->data(), statuses->size());
-                receiver->OnNodeInstancesStatusesReceived(nodeID, arr);
+            // As SM does, report the last statuses for unchanged instances and activating state for new or changed
+            // ones before the request is finished, then the final statuses. The launcher handles them when it releases
+            // its lock, as the SM controller queues the received statuses.
+            mThreads.emplace_back([receiver = mStatusReceiver, nodeID, initialStatuses, statuses]() mutable {
+                receiver->OnNodeInstancesStatusesReceived(
+                    nodeID, Array<InstanceStatus>(initialStatuses->data(), initialStatuses->size()));
+                receiver->OnNodeInstancesStatusesReceived(
+                    nodeID, Array<InstanceStatus>(statuses->data(), statuses->size()));
             });
         }
 

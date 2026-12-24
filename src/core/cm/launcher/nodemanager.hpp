@@ -121,20 +121,14 @@ public:
     /**
      * Sends scheduled instances to nodes and waits for instance statuses from them.
      *
-     * The initial node instances statuses returned by the nodes are set as their running instances.
-     *
      * @param lock mutex lock.
      * @param scheduledInstances scheduled instances.
-     * @param instanceManager instance manager.
      * @return Error.
      */
-    Error SendScheduledInstances(UniqueLock<Mutex>& lock, const Array<SharedPtr<Instance>>& scheduledInstances,
-        InstanceManager& instanceManager);
+    Error SendScheduledInstances(UniqueLock<Mutex>& lock, const Array<SharedPtr<Instance>>& scheduledInstances);
 
     /**
      * Resends instances to nodes and waits for instance statuses from them.
-     *
-     * The initial node instances statuses returned by the nodes are set as their running instances.
      *
      * @param lock mutex lock.
      * @param updatedNodes updated nodes.
@@ -163,8 +157,14 @@ private:
 
     StaticArray<Node, cMaxNumNodes> mNodes;
 
-    StaticArray<StaticString<cIDLen>, cMaxNumNodes> mNodesExpectedToSendStatus;
-    ConditionalVariable                             mStatusUpdateCondVar;
+    // On each run request, the node sends its new statuses before the response and its final statuses when the
+    // launch is finished. The launch is finished on the node when both are received.
+    static constexpr auto cNumStatusesPerRun = 2;
+
+    Error ExpectNodeStatuses(const String& nodeID);
+
+    StaticArray<StaticString<cIDLen>, cMaxNumNodes * cNumStatusesPerRun> mNodesExpectedToSendStatus;
+    ConditionalVariable                                                  mStatusUpdateCondVar;
 };
 
 /** @}*/

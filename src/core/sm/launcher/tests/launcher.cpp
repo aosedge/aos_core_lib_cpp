@@ -332,28 +332,14 @@ protected:
         return RunInstances(*instances);
     }
 
-    // Runs the instances and checks that the new node list is set before the run request is finished.
+    // Runs the instances and takes the new node list, which is set before the run request is finished.
     Error RunInstances(const Array<InstanceInfo>& instances)
     {
-        if (auto err = mLauncher.RunInstances(instances, mRunStatuses); !err.IsNone()) {
+        if (auto err = mLauncher.RunInstances(instances); !err.IsNone()) {
             return err;
         }
 
-        auto nodeStatuses = std::make_unique<InstanceStatusArray>();
-
-        if (auto err = mStatusHandler.PopCallerStatuses(*nodeStatuses, mDropPreviousStatuses); !err.IsNone()) {
-            return err;
-        }
-
-        EXPECT_EQ(nodeStatuses->Size(), mRunStatuses.Size());
-
-        for (size_t i = 0; i < nodeStatuses->Size() && i < mRunStatuses.Size(); ++i) {
-            EXPECT_EQ(static_cast<const InstanceIdent&>((*nodeStatuses)[i]),
-                static_cast<const InstanceIdent&>(mRunStatuses[i]));
-            EXPECT_EQ((*nodeStatuses)[i].mState, mRunStatuses[i].mState);
-        }
-
-        return ErrorEnum::eNone;
+        return mStatusHandler.PopCallerStatuses(mRunStatuses, mDropPreviousStatuses);
     }
 
     // Replaces the desired set by the given instances: the other instances are stopped.
@@ -2733,8 +2719,8 @@ TEST_F(LauncherTest, UpdateInstancesFailsOnAllocationError)
     StartLauncher();
     ASSERT_FALSE(HasFatalFailure());
 
-    // The first allocation is the stop list, the second one is the start list.
-    for (size_t skip = 0; skip < 2; ++skip) {
+    // The allocations are the stop list, the start list and the new node instances statuses.
+    for (size_t skip = 0; skip < 3; ++skip) {
         mAllocator.Fail(TestAllocator::cAnySize, skip);
 
         auto err = UpdateInstances({}, cStartInstances);
@@ -2767,9 +2753,9 @@ TEST_F(LauncherTest, UpdateInstancesSkipsLaunchOnBufferAllocationError)
     EXPECT_CALL(mImageManager, InstallItem).Times(0);
     EXPECT_CALL(mRuntime0, StartInstance).Times(0);
 
-    // The allocations after the stop and start lists are: remove items, install items, repaired items and processed
-    // instances.
-    for (size_t skip = 2; skip < 6; ++skip) {
+    // The allocations after the stop and start lists and the new node instances statuses are: remove items, install
+    // items, repaired items and processed instances.
+    for (size_t skip = 3; skip < 7; ++skip) {
         mAllocator.Fail(TestAllocator::cAnySize, skip);
 
         auto err = RunUpdate({}, cStartInfos);
@@ -2788,7 +2774,9 @@ TEST_F(LauncherTest, NodeStatusesAreNotSentOnAllocationError)
     StartLauncher();
     ASSERT_FALSE(HasFatalFailure());
 
-    mAllocator.Fail(sizeof(InstanceStatusArray));
+    // The first status array is the new node instances statuses set on the run request, the second one is the end of
+    // the launch.
+    mAllocator.Fail(sizeof(InstanceStatusArray), 1);
 
     auto err = UpdateInstances({}, {});
     ASSERT_TRUE(err.IsNone()) << tests::utils::ErrorToStr(err);

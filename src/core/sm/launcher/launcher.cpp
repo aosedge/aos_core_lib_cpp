@@ -122,12 +122,7 @@ Error Launcher::Start()
         OnDisconnect();
     }
 
-    auto statuses = MakeUnique<InstanceStatusArray>(mAllocator);
-    if (!statuses) {
-        return AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
-    }
-
-    if (auto err = RunInstances(*storedInstances, *statuses); !err.IsNone()) {
+    if (auto err = RunInstances(*storedInstances); !err.IsNone()) {
         return AOS_ERROR_WRAP(err);
     }
 
@@ -200,7 +195,7 @@ Error Launcher::Stop()
     return stopErr;
 }
 
-Error Launcher::RunInstances(const Array<InstanceInfo>& instances, Array<InstanceStatus>& statuses)
+Error Launcher::RunInstances(const Array<InstanceInfo>& instances)
 {
     auto err = StartLaunch();
     if (!err.IsNone()) {
@@ -232,6 +227,13 @@ Error Launcher::RunInstances(const Array<InstanceInfo>& instances, Array<Instanc
         return err;
     }
 
+    auto statuses = MakeUnique<InstanceStatusArray>(mAllocator);
+    if (!statuses) {
+        err = AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
+
+        return err;
+    }
+
     {
         LockGuard lock {mMutex};
 
@@ -239,13 +241,13 @@ Error Launcher::RunInstances(const Array<InstanceInfo>& instances, Array<Instanc
             return err;
         }
 
-        if (err = GetRunInstancesStatuses(instances, *stop, statuses); !err.IsNone()) {
+        if (err = GetRunInstancesStatuses(instances, *stop, *statuses); !err.IsNone()) {
             return err;
         }
 
         // The new list is set before the response, so CM gets it before the run request is finished. The statuses of
         // the instances being stopped aren't in the list, so their further changes are ignored.
-        SetNodeInstancesStatuses(statuses);
+        SetNodeInstancesStatuses(*statuses);
     }
 
     err = mThread.Run([this, stop, start](void*) {

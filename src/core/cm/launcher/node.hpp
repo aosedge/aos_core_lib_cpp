@@ -137,10 +137,9 @@ public:
      * Sends scheduled instances to node.
      *
      * @param scheduledInstances scheduled instances.
-     * @param[out] statuses initial node instances statuses.
      * @return Error.
      */
-    Error SendScheduledInstances(const Array<SharedPtr<Instance>>& scheduledInstances, Array<InstanceStatus>& statuses);
+    Error SendScheduledInstances(const Array<SharedPtr<Instance>>& scheduledInstances);
 
     /**
      * Resends instances to node if the node instances differ from the active ones.
@@ -148,11 +147,10 @@ public:
      * @param activeInstances active instances.
      * @param runningInstances running instances.
      * @param forceResend resend instances even if they don't differ.
-     * @param[out] statuses initial node instances statuses.
      * @return RetWithError<bool> true if instances are sent.
      */
     RetWithError<bool> ResendInstances(const Array<SharedPtr<Instance>>& activeInstances,
-        const Array<InstanceStatus>& runningInstances, bool forceResend, Array<InstanceStatus>& statuses);
+        const Array<InstanceStatus>& runningInstances, bool forceResend);
 
     /**
      * Checks whether max number of instances is reached.
@@ -190,7 +188,7 @@ private:
     size_t* GetPtrToAvailableRAM(const String& runtimeID);
     size_t* GetPtrToMaxNumInstances(const String& runtimeID);
 
-    Error RunInstances(const Array<SharedPtr<Instance>>& instances, Array<InstanceStatus>& statuses);
+    Error RunInstances(const Array<SharedPtr<Instance>>& instances);
 
     unitconfig::NodeConfigProviderItf* mNodeConfigProvider {};
     InstanceRunnerItf*                 mInstanceRunner {};

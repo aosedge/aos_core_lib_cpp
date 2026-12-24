@@ -93,7 +93,7 @@ public:
      * @param[out] statuses initial node instances statuses.
      * @return Error.
      */
-    Error RunInstances(const Array<InstanceInfo>& instances, Array<InstanceStatus>& statuses) override;
+    Error RunInstances(const Array<InstanceInfo>& instances) override;
 
     /**
      * Receives instances statuses.

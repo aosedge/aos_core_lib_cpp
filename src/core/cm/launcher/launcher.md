@@ -157,8 +157,9 @@ The launcher stores it in `InstanceInfo` and resolves the image index through
 This function is blocked till all update instances requests are confirmed or fail.
 
 For each node the launcher sends the full desired set of the node instances with the synchronous
-`InstanceRunnerItf::RunInstances` call. The node accepts the request and returns the initial instances statuses that
-replace the node running instances. Further state changes are reported asynchronously.
+`InstanceRunnerItf::RunInstances` call. Before the node accepts the request, it sends its new instances statuses, which
+replace the node running instances. When the launch is finished on the node, it sends its instances statuses again. The
+launcher waits for both lists from each node. Further state changes are reported asynchronously.
 
 ```mermaid
 sequenceDiagram
@@ -173,7 +174,8 @@ sequenceDiagram
 
     loop Run instances on all nodes
         launcher ->>+ smcontroller: RunInstances
-        smcontroller -->>- launcher: initial instances statuses
+        smcontroller -->> launcher: OnNodeInstancesStatusesReceived
+        smcontroller -->>- launcher: OK
     end
 
     loop Receive instances statuses
@@ -210,8 +212,9 @@ node parameters, resources are changed.
 This function is blocked till all update instances requests are confirmed or fail.
 
 For each node the launcher sends the full desired set of the node instances with the synchronous
-`InstanceRunnerItf::RunInstances` call. The node accepts the request and returns the initial instances statuses that
-replace the node running instances. Further state changes are reported asynchronously.
+`InstanceRunnerItf::RunInstances` call. Before the node accepts the request, it sends its new instances statuses, which
+replace the node running instances. When the launch is finished on the node, it sends its instances statuses again. The
+launcher waits for both lists from each node. Further state changes are reported asynchronously.
 
 ## aos::cm::launcher::StatusNotifierItf
 

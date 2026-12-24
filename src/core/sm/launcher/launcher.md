@@ -170,7 +170,7 @@ sequenceDiagram
         launcher ->> smclient: eWrongState
     else Previous launch completed
         launcher ->> statushandler: SetNodeInstancesStatuses(nodeID, statuses)
-        launcher ->> smclient: initial instances statuses
+        launcher ->> smclient: OK
         loop Stop instances
             launcher ->> runtimes: StopInstance
             launcher ->> launcher: Stop instance network
@@ -256,8 +256,8 @@ Implements main launcher functionality to start and stop node instances.
 
 ### RunInstances
 
-Runs the desired set of node instances, sets the initial node instances statuses in the status handler and returns
-them.
+Runs the desired set of node instances and sets the initial node instances statuses in the status handler before it
+returns.
 
 ## aos::sm::launcher::RebooterItf
 
