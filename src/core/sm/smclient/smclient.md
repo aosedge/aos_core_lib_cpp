@@ -7,7 +7,7 @@ It implements the following interfaces:
 * [aos::alerts::SenderItf](../../common/alerts/itf/sender.hpp) - sends alerts to CM;
 * [aos::monitoring::SenderItf](../../common/monitoring/itf/sender.hpp) - sends monitoring to CM;
 * [aos::logging::SenderItf](../../common/logging/itf/sender.hpp) - sends system and instances logs to CM;
-* [aos::sm::launcher::SenderItf](../launcher/itf/sender.hpp) - sends update items statuses to CM;
+* [aos::sm::statushandler::SenderItf](../statushandler/itf/sender.hpp) - sends instances statuses to CM;
 * [aos::common::imagemanager::BlobInfoProviderItf](../../common/imagemanager/itf/blobinfoprovider.hpp) - provides
   blobs info;
 * [aos::cloudconnection::CloudConnectionItf](../../common/cloudconnection/itf/cloudconnection.hpp) - provides cloud
@@ -43,7 +43,7 @@ classDiagram
         <<interface>>
     }
 
-    class LauncherSenderItf ["aos::sm::launcher::SenderItf"] {
+    class StatusSenderItf ["aos::sm::statushandler::SenderItf"] {
         <<interface>>
     }
 
@@ -86,7 +86,7 @@ classDiagram
     SMClientItf ..|> AlertsSenderItf
     SMClientItf ..|> MonitoringSenderItf
     SMClientItf ..|> LoggingSenderItf
-    SMClientItf ..|> LauncherSenderItf
+    SMClientItf ..|> StatusSenderItf
     SMClientItf ..|> BlobInfoProviderItf
     SMClientItf ..|> CloudConnectionItf
 

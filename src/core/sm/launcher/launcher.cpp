@@ -16,10 +16,10 @@ namespace aos::sm::launcher {
 
 Error Launcher::Init(AllocatorItf& allocator, const Array<RuntimeItf*>& runtimes,
     imagemanager::ImageManagerItf& imageManager, common::imagemanager::ItemStatusProviderItf& itemStatusProvider,
-    SenderItf& sender, StorageItf& storage, oci::OCISpecItf& ociSpec,
-    common::imagemanager::ItemInfoProviderItf& itemInfoProvider, cloudconnection::CloudConnectionItf& cloudConnection,
-    networkmanager::NetworkManagerItf& networkManager, InstanceIDProviderItf& instanceIDProvider,
-    resourcemanager::ResourceInfoProviderItf& resourceInfoProvider)
+    aos::statushandler::HandlerItf& statusHandler, const iamclient::CurrentNodeInfoProviderItf& currentNodeInfoProvider,
+    StorageItf& storage, oci::OCISpecItf& ociSpec, common::imagemanager::ItemInfoProviderItf& itemInfoProvider,
+    cloudconnection::CloudConnectionItf& cloudConnection, networkmanager::NetworkManagerItf& networkManager,
+    InstanceIDProviderItf& instanceIDProvider, resourcemanager::ResourceInfoProviderItf& resourceInfoProvider)
 {
     LOG_DBG() << "Init launcher";
 
@@ -34,13 +34,24 @@ Error Launcher::Init(AllocatorItf& allocator, const Array<RuntimeItf*>& runtimes
     mImageManager         = &imageManager;
     mItemStatusProvider   = &itemStatusProvider;
     mStorage              = &storage;
-    mSender               = &sender;
+    mStatusHandler        = &statusHandler;
     mOCISpec              = &ociSpec;
     mItemInfoProvider     = &itemInfoProvider;
     mCloudConnection      = &cloudConnection;
     mNetworkManager       = &networkManager;
     mInstanceIDProvider   = &instanceIDProvider;
     mResourceInfoProvider = &resourceInfoProvider;
+
+    auto nodeInfo = MakeUnique<NodeInfo>(mAllocator);
+    if (!nodeInfo) {
+        return AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
+    }
+
+    if (auto err = currentNodeInfoProvider.GetCurrentNodeInfo(*nodeInfo); !err.IsNone()) {
+        return AOS_ERROR_WRAP(err);
+    }
+
+    mNodeID = nodeInfo->mNodeID;
 
     return ErrorEnum::eNone;
 }
@@ -231,6 +242,10 @@ Error Launcher::RunInstances(const Array<InstanceInfo>& instances, Array<Instanc
         if (err = GetRunInstancesStatuses(instances, *stop, statuses); !err.IsNone()) {
             return err;
         }
+
+        // The new list is set before the response, so CM gets it before the run request is finished. The statuses of
+        // the instances being stopped aren't in the list, so their further changes are ignored.
+        SetNodeInstancesStatuses(statuses);
     }
 
     err = mThread.Run([this, stop, start](void*) {
@@ -263,10 +278,8 @@ Error Launcher::OnInstancesStatusesReceived(const Array<InstanceStatus>& statuse
             }
         }
 
-        if (!mFirstStart) {
-            if (auto sendErr = mSender->SendUpdateInstancesStatuses(statuses); err.IsNone() && !sendErr.IsNone()) {
-                err = AOS_ERROR_WRAP(sendErr);
-            }
+        if (auto setErr = SetInstancesStatuses(statuses); err.IsNone() && !setErr.IsNone()) {
+            err = AOS_ERROR_WRAP(setErr);
         }
     }
 
@@ -633,9 +646,37 @@ void Launcher::StopExpiredInstances(UniqueLock<Mutex>& lock)
     (void)lock.Lock();
 }
 
-void Launcher::SendNodeInstancesStatuses()
+Error Launcher::SetInstancesStatuses(const Array<InstanceStatus>& statuses)
 {
-    LOG_INF() << "Send node instances statuses" << Log::Field("count", mInstances.Size());
+    auto nodeStatus = MakeUnique<InstanceStatus>(mAllocator);
+    if (!nodeStatus) {
+        return AOS_ERROR_WRAP(ErrorEnum::eNoMemory);
+    }
+
+    Error err;
+
+    for (const auto& status : statuses) {
+        *nodeStatus         = status;
+        nodeStatus->mNodeID = mNodeID;
+
+        if (auto setErr = mStatusHandler->SetInstanceStatus(*nodeStatus); err.IsNone() && !setErr.IsNone()) {
+            err = AOS_ERROR_WRAP(setErr);
+        }
+    }
+
+    return err;
+}
+
+void Launcher::SetNodeInstancesStatuses(const Array<InstanceStatus>& statuses)
+{
+    if (auto err = mStatusHandler->SetNodeInstancesStatuses(mNodeID, statuses); !err.IsNone()) {
+        LOG_ERR() << "Failed to set node instances statuses" << Log::Field(err);
+    }
+}
+
+void Launcher::SetNodeInstancesStatuses()
+{
+    LOG_INF() << "Set node instances statuses" << Log::Field("count", mInstances.Size());
 
     auto statuses = MakeUnique<InstanceStatusArray>(mAllocator);
     if (!statuses) {
@@ -652,12 +693,14 @@ void Launcher::SendNodeInstancesStatuses()
         if (auto err = statuses->EmplaceBack(instance.mStatus); !err.IsNone()) {
             LOG_ERR() << "Failed to add instance status to list" << Log::Field("instance", instance.mInfo)
                       << Log::Field(AOS_ERROR_WRAP(err));
+
+            continue;
         }
+
+        statuses->Back().mNodeID = mNodeID;
     }
 
-    if (auto err = mSender->SendNodeInstancesStatuses(*statuses); !err.IsNone()) {
-        LOG_ERR() << "Failed to send node instances statuses" << Log::Field(err);
-    }
+    SetNodeInstancesStatuses(*statuses);
 }
 
 Error Launcher::HandleComponentStatus(const aos::InstanceStatus& status)
@@ -757,6 +800,8 @@ Error Launcher::GetRunInstancesStatuses(const Array<InstanceInfo>& instances, co
             return AOS_ERROR_WRAP(err);
         }
 
+        statuses.Back().mNodeID = mNodeID;
+
         auto info = instances.FindIf([&instance](const InstanceInfo& info) {
             return static_cast<const InstanceIdent&>(info) == static_cast<const InstanceIdent&>(instance.mInfo);
         });
@@ -793,6 +838,7 @@ Error Launcher::GetRunInstancesStatuses(const Array<InstanceInfo>& instances, co
         status.mManifestDigest              = info.mManifestDigest;
         status.mPersistent                  = info.mPersistent;
         status.mState                       = InstanceStateEnum::eActivating;
+        status.mNodeID                      = mNodeID;
     }
 
     return ErrorEnum::eNone;
@@ -803,14 +849,12 @@ void Launcher::RunInstancesImpl(Array<InstanceIdent>& stopInstances, const Array
     LOG_INF() << "[profiling] Run instances begin" << Log::Field("stopCount", stopInstances.Size())
               << Log::Field("startCount", startInstances.Size());
 
-    // On module start, the statuses are got by the modules started after the launcher, so they are sent only if they
-    // are changed by the recovery.
-    auto sendStatus = DeferRelease(&mInstances, [this](Array<InstanceData>*) {
+    // The statuses changed by the launch itself, such as failures to prepare or start the instances, are set when the
+    // launch is finished.
+    auto setStatuses = DeferRelease(&mInstances, [this](Array<InstanceData>*) {
         LockGuard lock {mMutex};
 
-        if (!mFirstStart || mModuleStartRecovery) {
-            SendNodeInstancesStatuses();
-        }
+        SetNodeInstancesStatuses();
 
         mFirstStart = false;
     });
