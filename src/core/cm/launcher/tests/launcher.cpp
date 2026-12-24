@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <future>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <mutex>
@@ -115,6 +116,13 @@ public:
         std::unique_lock<std::mutex> lock {mMutex};
 
         return mNotifyCondVar.wait_for(lock, timeout, [&]() { return mNotifyCount >= expectedCount; });
+    }
+
+    bool WaitForStatuses(const Array<InstanceStatus>& expectedStatuses, std::chrono::milliseconds timeout) const
+    {
+        std::unique_lock<std::mutex> lock {mMutex};
+
+        return mNotifyCondVar.wait_for(lock, timeout, [&]() { return *mLastStatuses == expectedStatuses; });
     }
 
 private:
@@ -1717,24 +1725,18 @@ TEST_F(CMLauncherTest, ResendInstancesOnMismatchedNodeStatus)
     auto runStatuses = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
     ASSERT_TRUE(mLauncher.RunInstances(*runRequest, *runStatuses).IsNone());
 
-    // Expect 3 status notifications:
-    // - 1st: from OnNodeInstancesStatusesReceived() for the initial (wrong/empty) node status update
-    // - 2nd: from Launcher::RunInstances() completion notification
-    // - 3rd: from OnNodeInstancesStatusesReceived() after resend with correct statuses
-    ASSERT_TRUE(instanceStatusListener.WaitForNotifyCount(3, 2000ms));
-
-    // Stop launcher.
-    ASSERT_TRUE(mLauncher.Stop().IsNone());
-
-    // Verify latest instance statuses are correct (after resend).
+    // The node statuses received after the first request don't contain the instance: it is resent, and the node
+    // reports the correct statuses.
     auto                        manifestDigest   = BuildManifestDigest(cService1, cImageID1);
     std::vector<InstanceStatus> expectedStatuses = {
         CreateInstanceStatus(CreateInstanceIdent(cService1, cSubject1, 0), cNodeIDLocalSM, cRunnerRunc,
             aos::InstanceStateEnum::eActive, ErrorEnum::eNone, "", false, manifestDigest.CStr()),
     };
 
-    ASSERT_EQ(instanceStatusListener.GetLastStatuses(),
-        Array<InstanceStatus>(expectedStatuses.data(), expectedStatuses.size()));
+    EXPECT_TRUE(instanceStatusListener.WaitForStatuses(
+        Array<InstanceStatus>(expectedStatuses.data(), expectedStatuses.size()), 2000ms));
+
+    ASSERT_TRUE(mLauncher.Stop().IsNone());
 }
 
 TEST_F(CMLauncherTest, SubjectChanged)
@@ -2136,11 +2138,7 @@ TEST_F(CMLauncherTest, OverrideEnvVars)
 
     ASSERT_TRUE(mLauncher.OverrideEnvVars(overrideRequest).IsNone());
 
-    // 3) Wait for resend finish
-    // Expect one more notification caused by resend after override env vars update
-    ASSERT_TRUE(instanceStatusListener.WaitForNotifyCount(2, 2s));
-
-    // 4) Check result - non-expired and no-TTL env vars are sent to instance runner
+    // 3, 4) Wait for the resend: non-expired and no-TTL env vars are sent to instance runner
     // (envVar1 with expired TTL should be filtered out)
     auto expectedEnvVarsList
         = {CreateEnvVar("OVERRIDE_VAR2", "override_value2"), CreateEnvVar("OVERRIDE_VAR3", "override_value3")};
@@ -2150,7 +2148,7 @@ TEST_F(CMLauncherTest, OverrideEnvVars)
     std::map<std::string, InstanceRunnerStub::NodeRunRequest> expectedRunRequests
         = {{cNodeIDLocalSM, {{startInstance}}}};
 
-    EXPECT_EQ(mInstanceRunner.GetRunRequests(), expectedRunRequests);
+    EXPECT_TRUE(mInstanceRunner.WaitForRunRequests(expectedRunRequests, 2s));
 
     // 5) Check override env vars statuses are reported back to the sender.
     ASSERT_TRUE(mSender.WaitForSendCount(1, 2s));
@@ -2589,6 +2587,71 @@ TEST_F(CMLauncherTest, ServiceUpdate)
     // Stop launcher
     mLauncher.UnsubscribeListener(instanceStatusListener);
     ASSERT_TRUE(mLauncher.Stop().IsNone());
+}
+
+TEST_F(CMLauncherTest, NodeConnectsAfterInstancesStatuses)
+{
+    using namespace std::chrono_literals;
+
+    mStorageState.Init();
+    mStorageState.SetTotalStateSize(1024);
+    mStorageState.SetTotalStorageSize(1024);
+
+    mNodeInfoProvider.Init();
+    mImageStore.Init();
+    mInstanceStatusProvider.Init();
+    mMonitoringProvider.Init();
+    mResourceManager.Init();
+    mStorage.Init();
+
+    auto nodeInfo = CreateNodeInfo(
+        cNodeIDLocalSM, 1000, 1024, {CreateRuntime(cRunnerRunc)}, {}, NodeStateEnum::eProvisioned, false);
+    mNodeInfoProvider.AddNodeInfo(cNodeIDLocalSM, nodeInfo);
+
+    auto nodeConfig = std::make_unique<NodeConfig>();
+    CreateNodeConfig(*nodeConfig, cNodeIDLocalSM);
+    mResourceManager.SetNodeConfig(cNodeIDLocalSM, cNodeTypeVM, *nodeConfig);
+
+    auto nodeMonitoring = std::make_unique<monitoring::NodeMonitoringData>();
+    CreateNodeMonitoring(*nodeMonitoring, cNodeIDLocalSM, 0.0);
+    mMonitoringProvider.SetAverageMonitoring(cNodeIDLocalSM, *nodeMonitoring);
+
+    oci::ItemConfig itemConfig;
+    CreateItemConfig(itemConfig, {cRunnerRunc});
+    AddItem(cService1, cImageID1, itemConfig, CreateImageConfig(), "1.0.0");
+
+    mInstanceRunner.Init(mLauncher, true, aos::InstanceStateEnum::eActive);
+
+    ASSERT_TRUE(mLauncher
+                    .Init(mAllocator, CreateConfig(), mNodeInfoProvider, mInstanceRunner, mImageStore, mImageStore,
+                        mResourceManager, mStorageState, mMonitoringProvider, mAlertsProvider, mIdentProvider,
+                        ValidateGID, ValidateUID, mStorage, mSender)
+                    .IsNone());
+
+    ASSERT_TRUE(mLauncher.Start().IsNone());
+
+    // SM sends its instances statuses before the SM info: the node is still disconnected.
+    mInstanceRunner.SendInitialStatuses(cNodeIDLocalSM);
+
+    auto runRequest = std::make_unique<StaticArray<RunInstanceRequest, cMaxNumInstances>>();
+    runRequest->PushBack(CreateRunRequest(cService1, cSubject1, 50, 1, "", {}, UpdateItemTypeEnum::eService, "1.0.0"));
+
+    auto runStatuses = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
+    auto runResult
+        = std::async(std::launch::async, [&]() { return mLauncher.RunInstances(*runRequest, *runStatuses); });
+
+    EXPECT_EQ(runResult.wait_for(100ms), std::future_status::timeout);
+
+    // The SM info connects the node: only the connection status of the node info changes.
+    nodeInfo.mIsConnected = true;
+    mNodeInfoProvider.AddNodeInfo(cNodeIDLocalSM, nodeInfo);
+
+    EXPECT_EQ(runResult.wait_for(2s), std::future_status::ready);
+
+    ASSERT_TRUE(mLauncher.Stop().IsNone());
+
+    EXPECT_TRUE(runResult.get().IsNone());
+    EXPECT_EQ(mInstanceRunner.GetRunRequests().count(cNodeIDLocalSM), 1);
 }
 
 TEST_F(CMLauncherTest, UnlimitedSharedResource)
@@ -3191,8 +3254,7 @@ public:
 
 class InstanceRunnerMock : public InstanceRunnerItf {
 public:
-    MOCK_METHOD(Error, RunInstances,
-        (const String& nodeID, const Array<aos::InstanceInfo>& instances, Array<InstanceStatus>& statuses), (override));
+    MOCK_METHOD(Error, RunInstances, (const String& nodeID, const Array<aos::InstanceInfo>& instances), (override));
 };
 
 class AlertsProviderMock : public alerts::AlertsProviderItf {
@@ -4043,13 +4105,11 @@ TEST_F(CMLauncherNodeTest, SendInstancesErrors)
     running->PushBack(CreateInstanceStatus(CreateInstanceIdent(cService1, cSubject1, 0), cNodeIDLocalSM, cRunnerRunc,
         aos::InstanceStateEnum::eActive, ErrorEnum::eNone));
 
-    EXPECT_CALL(mRunner, RunInstances(_, _, _)).WillRepeatedly(Return(ErrorEnum::eFailed));
+    EXPECT_CALL(mRunner, RunInstances(_, _)).WillRepeatedly(Return(ErrorEnum::eFailed));
 
-    auto statuses = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
+    EXPECT_TRUE(mNode.SendScheduledInstances(*active).Is(ErrorEnum::eFailed));
 
-    EXPECT_TRUE(mNode.SendScheduledInstances(*active, *statuses).Is(ErrorEnum::eFailed));
-
-    auto [sent, err] = mNode.ResendInstances(*active, *running, false, *statuses);
+    auto [sent, err] = mNode.ResendInstances(*active, *running, false);
     EXPECT_TRUE(err.Is(ErrorEnum::eFailed));
     EXPECT_FALSE(sent);
 
@@ -4162,12 +4222,12 @@ TEST_F(CMLauncherNodeManagerTest, SendInstancesErrors)
 
     ASSERT_TRUE(mInstanceManager->UpdateRunningInstances(cNodeIDLocalSM, *running).IsNone());
 
-    EXPECT_CALL(mRunner, RunInstances(_, _, _)).WillRepeatedly(Return(ErrorEnum::eFailed));
+    EXPECT_CALL(mRunner, RunInstances(_, _)).WillRepeatedly(Return(ErrorEnum::eFailed));
 
     Mutex             mutex;
     UniqueLock<Mutex> lock {mutex};
 
-    EXPECT_TRUE(mNodeManager->SendScheduledInstances(lock, *active, *mInstanceManager).Is(ErrorEnum::eFailed));
+    EXPECT_TRUE(mNodeManager->SendScheduledInstances(lock, *active).Is(ErrorEnum::eFailed));
 
     StaticArray<StaticString<cIDLen>, 1> updatedNodes;
 
@@ -4994,24 +5054,23 @@ TEST_F(CMLauncherNodeTest, SendInstancesNoMemory)
 {
     using InstanceInfoArray = StaticArray<aos::InstanceInfo, cMaxNumInstances>;
 
-    auto running  = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
-    auto statuses = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
-    auto active   = std::make_unique<StaticArray<SharedPtr<Instance>, cMaxNumInstances>>();
+    auto running = std::make_unique<StaticArray<InstanceStatus, cMaxNumInstances>>();
+    auto active  = std::make_unique<StaticArray<SharedPtr<Instance>, cMaxNumInstances>>();
 
     mAllocator.Fail(sizeof(InstanceInfoArray));
 
-    EXPECT_TRUE(mNode.SendScheduledInstances(*active, *statuses).Is(ErrorEnum::eNoMemory));
+    EXPECT_TRUE(mNode.SendScheduledInstances(*active).Is(ErrorEnum::eNoMemory));
 
     mAllocator.Fail(sizeof(InstanceInfoArray));
 
     {
-        auto [sent, err] = mNode.ResendInstances(*active, *running, true, *statuses);
+        auto [sent, err] = mNode.ResendInstances(*active, *running, true);
         EXPECT_TRUE(err.Is(ErrorEnum::eNoMemory));
         EXPECT_FALSE(sent);
     }
 
     // Nothing to resend.
-    auto [sent, err] = mNode.ResendInstances(*active, *running, false, *statuses);
+    auto [sent, err] = mNode.ResendInstances(*active, *running, false);
     EXPECT_TRUE(err.IsNone());
     EXPECT_FALSE(sent);
 }
@@ -5358,7 +5417,7 @@ TEST_F(CMLauncherNodeManagerTest, OverrideEnvVarsErrors)
     UniqueLock<Mutex> lock {mutex};
 
     mAllocator.Fail(sizeof(EnvVarArray), 0, 2);
-    EXPECT_TRUE(mNodeManager->SendScheduledInstances(lock, *active, *mInstanceManager).Is(ErrorEnum::eNoMemory));
+    EXPECT_TRUE(mNodeManager->SendScheduledInstances(lock, *active).Is(ErrorEnum::eNoMemory));
 
     StaticArray<StaticString<cIDLen>, 1> updatedNodes;
 
@@ -5375,7 +5434,7 @@ TEST_F(CMLauncherNodeManagerTest, UnprovisionedNodeIsNotWaitedForStatus)
     ASSERT_TRUE(mNodeManager->UpdateNodeInfo(nodeInfo));
     ASSERT_TRUE(mNodeManager->NotifyNodeStatusReceived(cNodeIDLocalSM).IsNone());
 
-    EXPECT_CALL(mRunner, RunInstances(String(cNodeIDLocalSM), _, _)).WillOnce(Return(ErrorEnum::eNone));
+    EXPECT_CALL(mRunner, RunInstances(String(cNodeIDLocalSM), _)).WillOnce(Return(ErrorEnum::eNone));
 
     auto active = std::make_unique<StaticArray<SharedPtr<Instance>, cMaxNumInstances>>();
 
@@ -5391,7 +5450,7 @@ TEST_F(CMLauncherNodeManagerTest, UnprovisionedNodeIsNotWaitedForStatus)
         EXPECT_TRUE(mNodeManager->UpdateNodeInfo(nodeInfo));
     });
 
-    EXPECT_TRUE(mNodeManager->SendScheduledInstances(lock, *active, *mInstanceManager).IsNone());
+    EXPECT_TRUE(mNodeManager->SendScheduledInstances(lock, *active).IsNone());
 
     (void)lock.Unlock();
     thread.join();
@@ -5415,7 +5474,7 @@ protected:
         mMonitoringProvider.Init();
         mNodeConfigProvider.Init();
 
-        ON_CALL(mRunner, RunInstances(_, _, _)).WillByDefault(Return(ErrorEnum::eFailed));
+        ON_CALL(mRunner, RunInstances(_, _)).WillByDefault(Return(ErrorEnum::eFailed));
 
         ASSERT_TRUE(mInstanceManager
                         ->Init(mAllocator, CreateConfig(), mImageStore, mStorageState, mImageStore, ValidateGID,
@@ -5766,8 +5825,8 @@ TEST_F(CMLauncherErrorTest, ProcessUpdateErrors)
     std::condition_variable condVar;
     size_t                  numUpdates = 0;
 
-    EXPECT_CALL(mInstanceRunner, RunInstances(_, _, _))
-        .WillRepeatedly(Invoke([&](const String&, const Array<aos::InstanceInfo>&, Array<InstanceStatus>&) {
+    EXPECT_CALL(mInstanceRunner, RunInstances(_, _))
+        .WillRepeatedly(Invoke([&](const String&, const Array<aos::InstanceInfo>&) {
             std::lock_guard lock {mutex};
 
             numUpdates++;

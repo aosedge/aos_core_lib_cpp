@@ -242,14 +242,13 @@ Error Node::ReserveResources(const InstanceIdent& instanceIdent, const String& r
     return ErrorEnum::eNone;
 }
 
-Error Node::SendScheduledInstances(
-    const Array<SharedPtr<Instance>>& scheduledInstances, Array<InstanceStatus>& statuses)
+Error Node::SendScheduledInstances(const Array<SharedPtr<Instance>>& scheduledInstances)
 {
-    return RunInstances(scheduledInstances, statuses);
+    return RunInstances(scheduledInstances);
 }
 
-RetWithError<bool> Node::ResendInstances(const Array<SharedPtr<Instance>>& activeInstances,
-    const Array<InstanceStatus>& runningInstances, bool forceResend, Array<InstanceStatus>& statuses)
+RetWithError<bool> Node::ResendInstances(
+    const Array<SharedPtr<Instance>>& activeInstances, const Array<InstanceStatus>& runningInstances, bool forceResend)
 {
     size_t runningNodeInstances = 0;
     bool   isChanged            = false;
@@ -282,7 +281,7 @@ RetWithError<bool> Node::ResendInstances(const Array<SharedPtr<Instance>>& activ
 
     LOG_INF() << "Resend node instances" << Log::Field("nodeID", mInfo.mNodeID);
 
-    if (auto err = RunInstances(activeInstances, statuses); !err.IsNone()) {
+    if (auto err = RunInstances(activeInstances); !err.IsNone()) {
         return {false, err};
     }
 
@@ -411,7 +410,7 @@ size_t* Node::GetPtrToMaxNumInstances(const String& runtimeID)
     return &mMaxInstances.Find(runtimeID)->mSecond;
 }
 
-Error Node::RunInstances(const Array<SharedPtr<Instance>>& instances, Array<InstanceStatus>& statuses)
+Error Node::RunInstances(const Array<SharedPtr<Instance>>& instances)
 {
     auto nodeInstances = MakeUnique<StaticArray<aos::InstanceInfo, cMaxNumInstances>>(mAllocator);
     if (!nodeInstances) {
@@ -432,9 +431,7 @@ Error Node::RunInstances(const Array<SharedPtr<Instance>>& instances, Array<Inst
                   << Log::Field("runtimeID", instance.mRuntimeID);
     }
 
-    statuses.Clear();
-
-    if (auto err = mInstanceRunner->RunInstances(mInfo.mNodeID, *nodeInstances, statuses); !err.IsNone()) {
+    if (auto err = mInstanceRunner->RunInstances(mInfo.mNodeID, *nodeInstances); !err.IsNone()) {
         return AOS_ERROR_WRAP(err);
     }
 

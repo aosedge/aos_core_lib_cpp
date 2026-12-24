@@ -29,14 +29,14 @@ public:
     /**
      * Runs the desired set of node instances.
      *
-     * The node instances that aren't in the desired set are stopped. The instances are processed asynchronously and
-     * their further state changes are reported by instance statuses.
+     * The node instances that aren't in the desired set are stopped. The new node instances statuses are set in the
+     * status handler before the call returns. The instances are processed asynchronously and their further state
+     * changes are reported to the status handler.
      *
      * @param instances desired set of node instances.
-     * @param[out] statuses initial node instances statuses.
      * @return Error.
      */
-    virtual Error RunInstances(const Array<InstanceInfo>& instances, Array<InstanceStatus>& statuses) = 0;
+    virtual Error RunInstances(const Array<InstanceInfo>& instances) = 0;
 };
 
 /** @}*/

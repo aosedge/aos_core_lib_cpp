@@ -14,7 +14,9 @@ set(TARGET_NAME mocks)
 # Headers
 # ######################################################################################################################
 
-set(HEADERS fileservermock.hpp nodeconfighandlermock.hpp nodeinfoprovidermock.hpp rootcertsmock.hpp)
+set(HEADERS fileservermock.hpp nodeconfighandlermock.hpp nodeinfoprovidermock.hpp rootcertsmock.hpp
+            statushandlermock.hpp
+)
 
 # ######################################################################################################################
 # Target

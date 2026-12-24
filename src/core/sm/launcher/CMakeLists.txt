@@ -27,7 +27,6 @@ set(HEADERS
     itf/rebooter.hpp
     itf/runtime.hpp
     itf/runtimeinfoprovider.hpp
-    itf/sender.hpp
     itf/storage.hpp
     itf/updatechecker.hpp
 )
@@ -36,7 +35,13 @@ set(HEADERS
 # Libraries
 # ######################################################################################################################
 
-set(LIBRARIES aos::core::common::instancestatusprovider aos::core::common::tools aos::core::sm::smclient)
+set(LIBRARIES
+    aos::core::common::iamclient
+    aos::core::common::instancestatusprovider
+    aos::core::common::statushandler
+    aos::core::common::tools
+    aos::core::sm::smclient
+)
 
 # ######################################################################################################################
 # Target

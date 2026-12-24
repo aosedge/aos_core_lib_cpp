@@ -28,17 +28,15 @@ public:
     /**
      * Runs the desired set of instances on specified node.
      *
-     * The call is synchronous: it returns when the node accepts the request. The node processes the instances
-     * asynchronously and reports their further state changes by instance statuses.
+     * The call is synchronous: it returns when the node accepts the request. The node reports its new instances
+     * statuses before that, processes the instances asynchronously and reports their further state changes by
+     * instance statuses.
      *
      * @param nodeID node ID.
      * @param instances desired set of node instances.
-     * @param[out] statuses initial node instances statuses.
      * @return Error.
      */
-    virtual Error RunInstances(
-        const String& nodeID, const Array<aos::InstanceInfo>& instances, Array<InstanceStatus>& statuses)
-        = 0;
+    virtual Error RunInstances(const String& nodeID, const Array<aos::InstanceInfo>& instances) = 0;
 };
 
 /** @}*/
